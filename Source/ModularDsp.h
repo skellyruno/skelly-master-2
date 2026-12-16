@@ -1,0 +1,135 @@
+#pragma once
+#include "Dsp.h"
+namespace masterlab {
+inline float dbGain(float db)noexcept{return std::pow(10.f,db*.05f);}
+inline float levelDb(float level)noexcept{return 20.f*std::log10(std::max(1e-9f,level));}
+struct Slew {
+ float value=0,step=.001f;
+ void prepare(double rate,float initial=0){step=static_cast<float>(1-std::exp(-1/(rate*.02)));value=initial;}
+ float tick(float target)noexcept {value+=step*(target-value);return value;}
+};
+struct Envelope {
+ float value=0;
+ float tick(float sample,double rate,float attackMs,float releaseMs)noexcept {
+  const float time=sample>value?attackMs:releaseMs;
+  const float coefficient=static_cast<float>(std::exp(-1/(rate*std::max(.0001f,time*.001f))));
+  value=coefficient*value+(1-coefficient)*sample;return value;
+ }
+};
+// Cascaded complementary one-pole splits. The four bands sum exactly to input;
+// the same stable split is applied to Mid and Side, preserving mono summation.
+struct Split {
+ float low=0,highLow=0,topLow=0;
+ std::array<float,4> tick(float x,float a,float b,float c)noexcept {low+=a*(x-low);highLow+=b*(x-highLow);topLow+=c*(x-topLow);return {low,highLow-low,topLow-highLow,x-topLow};}
+};
+struct StereoSettings {bool enabled=false,monoBass=false,mono=false;float low=1,mid=1,high=1,lowSplit=140,highSplit=2500,balance=0,air=1,topSplit=8000;std::array<bool,4> bandEnabled{true,true,true,true},solo{};float amount=1;bool delta=false;float stereoize=0;};
+struct StereoReading {std::array<float,4> correlation{},width{};};
+class StereoImager {
+ double rate=48000;Split splitMid,splitSide,splitGenerated;
+ // Two high-pass poles protect bass; first-order all-pass rotates generated Side.
+ // Added Side cancels algebraically in mono; the dry Mid is never delayed.
+ float bassLow1=0,bassLow2=0,allpassState=0,hpCoefficient=0,apCoefficient=0;
+ Slew stereoize;
+ Slew mix,low,mid,high,air,splitA,splitB,splitC,balance,mono,amount,delta;std::array<Slew,4> bandBlend{},audition{};
+ std::array<double,4> ll{},rr{},lr{};StereoSettings config;
+public:
+ void prepare(double sr){rate=std::isfinite(sr)&&sr>=8000&&sr<=384000?sr:48000;hpCoefficient=static_cast<float>(1-std::exp(-6.283185307179586*300/rate));const float t=static_cast<float>(std::tan(3.141592653589793*700/rate));apCoefficient=(t-1)/(t+1);reset();}
+ void reset()noexcept {splitMid={};splitSide={};splitGenerated={};bassLow1=bassLow2=allpassState=0;stereoize.prepare(rate,config.stereoize);ll={};rr={};lr={};mix.prepare(rate,config.enabled?1.f:0.f);low.prepare(rate,config.monoBass?0.f:config.low);mid.prepare(rate,config.mid);high.prepare(rate,config.high);air.prepare(rate,config.air);splitC.prepare(rate,config.topSplit);splitA.prepare(rate,config.lowSplit);splitB.prepare(rate,config.highSplit);balance.prepare(rate,config.balance);mono.prepare(rate,config.mono?1.f:0.f);amount.prepare(rate,config.amount);delta.prepare(rate,config.delta?1.f:0.f);const bool soloing=std::any_of(config.solo.begin(),config.solo.end(),[](bool s){return s;});for(size_t i=0;i<4;++i){bandBlend[i].prepare(rate,config.bandEnabled[i]?1.f:0.f);audition[i].prepare(rate,!soloing||config.solo[i]?1.f:0.f);}}
+ void settings(StereoSettings c)noexcept {config=c;}
+ void process(float* left,float* right,int n)noexcept {
+  if(!config.enabled&&mix.value<1e-6f){mix.value=0;ll={};rr={};lr={};return;}
+  const double meter=std::exp(-1/(rate*.4));
+  const bool soloing=std::any_of(config.solo.begin(),config.solo.end(),[](bool s){return s;});
+  for(int i=0;i<n;++i){const float l=clean(left[i]),r=clean(right[i]),m=(l+r)*.5f,s=(l-r)*.5f;
+   const float lo=std::clamp(splitA.tick(config.lowSplit),40.f,500.f),hi=std::clamp(splitB.tick(config.highSplit),lo+100,static_cast<float>(rate*.3));
+   const float a=static_cast<float>(1-std::exp(-6.283185307179586*lo/rate)),b=static_cast<float>(1-std::exp(-6.283185307179586*hi/rate));
+   const float top=std::clamp(splitC.tick(config.topSplit),hi+100,static_cast<float>(rate*.45)),c=static_cast<float>(1-std::exp(-6.283185307179586*top/rate));
+   auto mids=splitMid.tick(m,a,b,c),sides=splitSide.tick(s,a,b,c);
+   bassLow1+=hpCoefficient*(m-bassLow1);const float hp1=m-bassLow1;
+   bassLow2+=hpCoefficient*(hp1-bassLow2);const float hp2=hp1-bassLow2;
+   const float rotated=apCoefficient*hp2+allpassState;allpassState=hp2-apCoefficient*rotated;
+   const auto generated=splitGenerated.tick(rotated,a,b,c);
+   const float creation=.5f*stereoize.tick(std::clamp(clean(config.stereoize),0.f,1.f));
+   const std::array<float,4> widths{low.tick(config.monoBass?0.f:config.low),mid.tick(config.mid),high.tick(config.high),air.tick(config.air)};
+   const float monoMix=mono.tick(config.mono?1.f:0.f);float outSide=0,outMid=0;const float intensity=amount.tick(config.amount);
+   for(size_t band=0;band<4;++band){const float width=1+intensity*bandBlend[band].tick(config.bandEnabled[band]?1.f:0.f)*(widths[band]-1),listen=audition[band].tick(!soloing||config.solo[band]?1.f:0.f);float side=(sides[band]*width+(band==0?0.f:generated[band]*creation*intensity*bandBlend[band].value*width))*(1-monoMix);outSide+=side*listen;outMid+=mids[band]*listen;
+    const double bl=mids[band]+side,br=mids[band]-side;ll[band]=meter*ll[band]+(1-meter)*bl*bl;rr[band]=meter*rr[band]+(1-meter)*br*br;lr[band]=meter*lr[band]+(1-meter)*bl*br;}
+   const float pan=balance.tick(config.balance),blend=mix.tick(config.enabled?1.f:0.f);float wetL=(outMid+outSide)*(1-std::max(0.f,pan)),wetR=(outMid-outSide)*(1+std::min(0.f,pan));const float monoSignal=(wetL+wetR)*.5f;wetL+=monoMix*(monoSignal-wetL);wetR+=monoMix*(monoSignal-wetR);
+   const float difference=delta.tick(config.delta?1.f:0.f);wetL+=difference*(l-2*wetL);wetR+=difference*(r-2*wetR);left[i]=clean(l+blend*(wetL-l));right[i]=clean(r+blend*(wetR-r));
+  }
+ }
+ StereoReading read()const noexcept {StereoReading out;for(size_t i=0;i<4;++i){out.correlation[i]=ll[i]*rr[i]>1e-24?static_cast<float>(std::clamp(lr[i]/std::sqrt(ll[i]*rr[i]),-1.,1.)):0;out.width[i]=static_cast<float>(std::sqrt(std::max(0.,ll[i]+rr[i]-2*lr[i])/std::max(1e-20,ll[i]+rr[i]+2*lr[i])));}return out;}
+};
+struct DynamicsSettings {bool enabled=false,analog=false;float threshold=-18,ratio=2,attack=15,release=150,knee=6,makeup=0,mix=1,upward=0,upwardThreshold=-36;int intensity=0;float punch=0;bool delta=false;};
+struct DynamicsReading {float reduction=0,upward=0,inputDb=-180,punch=0;};
+class SmartCompressor {
+ double rate=48000;Envelope detector,transientDetector;Slew bypass,gain,mode,wetMix,delta;DynamicsSettings config;DynamicsReading reading;
+public:
+ static float reduction(float db,float threshold,float ratio,float knee)noexcept {
+  const float x=db-threshold,k=std::max(0.f,knee),slope=1-1/std::max(1.f,ratio);
+  if(k>.001f&&std::abs(x)<k*.5f)return slope*(x+k*.5f)*(x+k*.5f)/(2*k);
+  return x>=k*.5f?slope*x:0.f;
+ }
+ static float upward(float db,float threshold,float amount)noexcept {
+  // Bounded upward compression, faded out below -90 dBFS to avoid lifting silence.
+  return std::min(std::max(0.f,amount),std::max(0.f,(threshold-db)*.5f))*std::clamp((db+90)/20,0.f,1.f);
+ }
+ void settings(DynamicsSettings c)noexcept{config=c;}
+ void prepare(double sr){rate=sr;reset();}
+ void reset()noexcept{detector={};transientDetector={};reading={};bypass.prepare(rate,config.enabled?1.f:0.f);gain.prepare(rate,0);mode.prepare(rate,config.analog?1.f:0.f);wetMix.prepare(rate,config.mix);delta.prepare(rate,config.delta?1.f:0.f);}
+ void process(float* left,float* right,int n)noexcept {
+  if(!config.enabled&&bypass.value<1e-6f){bypass.value=0;reading={};return;}
+  const float coefficient=static_cast<float>(1-std::exp(-1/(rate*.001)));
+  for(int i=0;i<n;++i){float l=clean(left[i]),r=clean(right[i]);const float analog=mode.tick(config.analog?1.f:0.f);
+   const float amplitude=std::max(std::abs(l),std::abs(r));const float envelope=detector.tick(amplitude,rate,config.attack*(1+.5f*analog),config.release*(1+.5f*analog));
+   const float db=levelDb(envelope),gr=reduction(db,config.threshold,config.ratio,config.knee+analog*3),up=upward(db,config.upwardThreshold,config.upward);const int intensity=std::clamp(config.intensity,0,3);
+   const float grScale=std::array<float,4>{1.f,.8f,1.4f,1.9f}[intensity],upScale=std::array<float,4>{1.f,.85f,1.2f,1.45f}[intensity];const float transient=transientDetector.tick(amplitude,rate,.1f,std::max(10.f,config.attack*.25f));const float punchGain=std::clamp(levelDb(transient)-db,0.f,12.f)*std::clamp(config.punch,0.f,100.f)*.01f*std::array<float,4>{1.f,.7f,1.f,1.25f}[intensity];
+   const float target=std::clamp(config.makeup+up*upScale-gr*grScale+punchGain,-60.f,30.f);gain.value+=coefficient*(target-gain.value);
+   const float multiplier=dbGain(gain.value),blend=bypass.tick(config.enabled?1.f:0.f)*wetMix.tick(config.mix);
+   auto colour=[&](float x){const float v=x*multiplier;if(analog<1e-6f)return v; // Paired biased arctangents: odd, DC-neutral colour.
+    const float positive=std::atan(1.15f*v+.08f),negative=std::atan(-1.15f*v+.08f);
+    const float shaped=(positive-negative)/(2.f*(1.15f/(1+.08f*.08f)));
+    return v+analog*.15f*(shaped-v);};
+   const float wetL=colour(l),wetR=colour(r),normalL=clean(l+blend*(wetL-l)),normalR=clean(r+blend*(wetR-r)),monitor=delta.tick(config.delta?1.f:0.f);left[i]=clean(normalL+monitor*(blend*(wetL-l)-normalL));right[i]=clean(normalR+monitor*(blend*(wetR-r)-normalR));
+   reading={gr*grScale*blend,up*upScale*blend,db,punchGain*blend};
+  }
+ }
+ DynamicsReading read()const noexcept{return reading;}
+};
+struct DynamicBandSettings {float frequency=1000,gain=0,q=1,threshold=-24,range=-3,attack=15,release=150;bool enabled=true;};
+struct DynamicEqSettings {bool enabled=false;std::array<DynamicBandSettings,3> bands{{{150,0,1,-24,-3,25,180,true},{2500,0,1,-24,-3,10,120,true},{7500,0,1,-30,-3,3,80,true}}};};
+class DynamicEqualizer {
+ double rate=48000;DynamicEqSettings config;Slew bypass;
+ std::array<std::array<Biquad,3>,2> detectors{},filters{};std::array<Envelope,3> envelopes{};std::array<Slew,3> blends{},gains{};std::array<float,3> activity{};
+public:
+ void settings(DynamicEqSettings c)noexcept{config=c;}
+ void prepare(double sr){rate=sr;reset();}
+ void reset()noexcept {detectors={};filters={};envelopes={};activity={};bypass.prepare(rate,config.enabled?1.f:0.f);for(size_t i=0;i<3;++i){blends[i].prepare(rate,config.bands[i].enabled?1.f:0.f);gains[i].prepare(rate,config.bands[i].gain);}}
+ void process(float* left,float* right,int n)noexcept {
+  if(!config.enabled&&bypass.value<1e-6f){bypass.value=0;activity={};return;}
+  const double smooth=1-std::exp(-1/(rate*.005));
+  // The settings snapshot is immutable for this call. Hoist static detector
+  // coefficients and envelope poles, preserving the sample-wise smoothing order.
+  std::array<Biquad,3> notch{};std::array<float,3> attack{},release{};
+  for(size_t i=0;i<3;++i){const auto& b=config.bands[i];notch[i].configure(rate,b.frequency,0,b.q,FilterType::Notch);attack[i]=static_cast<float>(std::exp(-1/(rate*std::max(.0001f,b.attack*.001f))));release[i]=static_cast<float>(std::exp(-1/(rate*std::max(.0001f,b.release*.001f))));}
+  for(int sample=0;sample<n;++sample){const float l=clean(left[sample]),r=clean(right[sample]);float wetL=l,wetR=r;
+   for(size_t i=0;i<3;++i){const auto& band=config.bands[i];
+    Biquad target=notch[i];
+    // Input minus notch is a band-pass detector; never summed with the audio signal.
+    for(int c=0;c<2;++c){auto& d=detectors[c][i];d.b0+=smooth*(target.b0-d.b0);d.b1+=smooth*(target.b1-d.b1);d.b2+=smooth*(target.b2-d.b2);d.a1+=smooth*(target.a1-d.a1);d.a2+=smooth*(target.a2-d.a2);}
+    const float dl=l-detectors[0][i].tick(l),dr=r-detectors[1][i].tick(r);
+    const float amplitude=std::max(std::abs(dl),std::abs(dr));auto& envelope=envelopes[i].value;const float pole=amplitude>envelope?attack[i]:release[i];envelope=pole*envelope+(1-pole)*amplitude;const float detected=envelope;
+    const float amount=std::clamp((levelDb(detected)-band.threshold)/12.f,0.f,1.f);const float mix=blends[i].tick(band.enabled?1.f:0.f);
+    activity[i]=band.range*amount*mix;const float gain=gains[i].tick(band.gain+band.range*amount);
+    target.configure(rate,band.frequency,gain,band.q,FilterType::Bell);
+    for(int c=0;c<2;++c){auto& f=filters[c][i];f.b0+=smooth*(target.b0-f.b0);f.b1+=smooth*(target.b1-f.b1);f.b2+=smooth*(target.b2-f.b2);f.a1+=smooth*(target.a1-f.a1);f.a2+=smooth*(target.a2-f.a2);}
+    const float filteredL=filters[0][i].tick(wetL),filteredR=filters[1][i].tick(wetR);wetL+=mix*(filteredL-wetL);wetR+=mix*(filteredR-wetR);
+   }
+   const float mix=bypass.tick(config.enabled?1.f:0.f);left[sample]=clean(l+mix*(wetL-l));right[sample]=clean(r+mix*(wetR-r));
+  }
+ }
+ std::array<float,3> read()const noexcept {auto out=activity;for(auto& x:out)x*=bypass.value;return out;}
+ void coefficients(std::array<Biquad,3>& out)const noexcept {out=filters[0];}
+ std::array<float,3> bandBlends()const noexcept {std::array<float,3> out{};for(size_t i=0;i<3;++i)out[i]=blends[i].value*bypass.value;return out;}
+};
+}

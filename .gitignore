@@ -1,0 +1,7 @@
+build*/
+*.vst3/
+*.wav
+*.aiff
+*.flac
+*.ttf
+__pycache__/

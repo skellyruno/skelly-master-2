@@ -1,0 +1,75 @@
+name: Master 2 qualification
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: master2-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-portable -DMASTERLAB_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - run: cmake --build build-portable --config Release --parallel 2
+      - run: ctest --test-dir build-portable -C Release --output-on-failure --parallel 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portable-logs-${{ matrix.os }}
+          path: build-portable/Testing/Temporary/
+  windows-vst3:
+    needs: portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: juce-cache
+        with:
+          path: deps/JUCE
+          key: juce-source-29396c22c93392d6738e021b83196283d6e4d850
+      - uses: actions/checkout@v4
+        if: steps.juce-cache.outputs.cache-hit != 'true'
+        with:
+          repository: juce-framework/JUCE
+          ref: 29396c22c93392d6738e021b83196283d6e4d850
+          path: deps/JUCE
+          persist-credentials: false
+      - name: Verify pinned dependency
+        shell: pwsh
+        run: |
+          $actual = git -C deps/JUCE rev-parse HEAD
+          if ($actual -ne '29396c22c93392d6738e021b83196283d6e4d850') { throw "JUCE pin mismatch: $actual" }
+      - run: cmake -S . -B build-native -DMASTERLAB_PLUGIN=ON -DBUILD_TESTING=ON -DJUCE_PATH="${{ github.workspace }}/deps/JUCE" -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-native --config Release --target SkellyMaster2_VST3 Master2PluginTests --parallel 2
+      - run: ctest --test-dir build-native -C Release -R "^Master2(Plugin|Sustained.*)Tests$" --verbose --output-on-failure
+      - name: Verify VST3 packaging
+        shell: pwsh
+        run: |
+          $bundles = @(Get-ChildItem build-native/SkellyMaster2_artefacts/Release/VST3 -Directory -Filter '*.vst3')
+          if ($bundles.Count -ne 1) { throw "Expected exactly one VST3 bundle" }
+          $binary = @(Get-ChildItem $bundles[0].FullName -Recurse -File -Filter '*.vst3')
+          if ($binary.Count -ne 1) { throw "Expected exactly one native module" }
+          Get-FileHash $binary[0].FullName -Algorithm SHA256
+          "Source commit: ${{ github.sha }}" | Out-File build-native/source-commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Master2-Windows-VST3-internal-${{ github.sha }}
+          path: |
+            build-native/SkellyMaster2_artefacts/Release/VST3/Skelly Master 2.vst3/
+            build-native/source-commit.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-logs
+          path: build-native/Testing/Temporary/

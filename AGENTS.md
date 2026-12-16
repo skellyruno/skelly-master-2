@@ -1,0 +1,2 @@
+# Skelly Master 2 development rules
+Follow the current SkellWorld/AGENTS.md and Skell Master/SkellCore repository rules. Do not replace OG, renumber imported automation, overwrite newer branches, commit private audio or expose source without publication authorization. Use verified local JUCE and Quick4/host QA kits. Capture actual compiled editor, inspect, fix and recapture. Portable test passes do not establish host, Windows or listening approval. Keep experiments opt-in and draft PRs unmerged until qualification. Retain evidence and exact source hashes.

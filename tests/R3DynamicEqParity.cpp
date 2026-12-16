@@ -1,0 +1,6 @@
+#include "reference/DynamicEqualizerR2.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+using namespace masterlab;
+int main(){for(double rate:{44100.,48000.,96000.,192000.}){constexpr int n=65536;std::vector<float>a(n),b(n),c(n),d(n);unsigned seed=19;for(int i=0;i<n;++i){seed=seed*1664525u+1013904223u;a[i]=float(double(seed)/4294967295.-.5);b[i]=.4f*std::sin(i*.13f);}c=a;d=b;DynamicEqualizer x;DynamicEqualizerR2 y;x.prepare(rate);y.prepare(rate);DynamicEqSettings config;config.enabled=true;double before=0,after=0;for(int offset=0;offset<n;offset+=128){config.bands[1].frequency=1000+float(offset%3000);config.bands[0].attack=1+float(offset%71);config.bands[2].enabled=offset%2048!=0;x.settings(config);y.settings(config);auto t=std::chrono::steady_clock::now();y.process(c.data()+offset,d.data()+offset,128);auto u=std::chrono::steady_clock::now();x.process(a.data()+offset,b.data()+offset,128);auto v=std::chrono::steady_clock::now();before+=std::chrono::duration<double,std::nano>(u-t).count();after+=std::chrono::duration<double,std::nano>(v-u).count();}if(a!=c||b!=d||x.read()!=y.read()){std::fprintf(stderr,"FAIL exact parity at %.0f\n",rate);return 1;}std::printf("%.0f Hz: %.2f -> %.2f ns/frame, %.3fx, exact stereo/reading parity\n",rate,before/n,after/n,before/after);}}
