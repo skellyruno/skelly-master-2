@@ -20,6 +20,30 @@ static bool preparedQualityTest(){
  }
  std::cout<<"PASS: prepared quality state, deferred PDC, host bypass at all five modes\n";return true;
 }
+// Native processor: prepared modes switch with no host reinitialization.
+static bool liveQualityTest(){
+ auto p=std::make_unique<Processor>();juce::MidiBuffer midi;
+ p->requestExciterQuality(1);p->setRateAndBufferSizeDetails(48000,257);p->prepareToPlay(48000,257);
+ const int latency=p->getLatencySamples();if(latency!=424)return false;
+ juce::AudioBuffer<float> audio(2,257);int sample=0;
+ auto render=[&]{for(int i=0;i<257;++i)for(int c=0;c<2;++c)audio.setSample(c,i,.1f*std::sin((sample+i)*.13f));sample+=257;p->processBlock(audio,midi);for(int i=0;i<257;++i)if(!std::isfinite(audio.getSample(0,i)))return false;return p->getLatencySamples()==latency;};
+ // Seed the same state snapshot used by LEARN, without launching a worker.
+ p->brainBaselineEpoch=p->qualityEpoch.load();p->brainBaselineQuality=1;
+ for(auto* v:p->parameters)p->brainBaseline.push_back(v->load());
+ if(p->brainStaleUI())return false;
+ for(int q:{2,4,8,1}){
+  if(!p->requestExciterQuality(q)||!render()||!p->qualityChanging.load()||!p->brainStaleUI())return false;
+  for(int i=0;i<32;++i)if(!render())return false;
+  if(p->activeExciterQuality.load()!=q||p->qualityChanging.load())return false;
+ }
+ if(!p->brainStaleUI())return false; // round-trip quality must not revive old proposal
+ if(!p->requestExciterQuality(0))return false;
+ for(int i=0;i<32;++i)if(!render())return false;
+ if(p->activeExciterQuality.load()!=1||p->qualityChanging.load())return false;
+ p->releaseResources();p->prepareToPlay(48000,257);
+ if(p->activeExciterQuality.load()!=0||p->getLatencySamples()!=368)return false;
+ p->releaseResources();std::cout<<"PASS: native prepared mode transitions, constant PDC, stale proposal epoch, legacy deferral\n";return true;
+}
 // Offscreen native editor qualification; no X11 desktop peer required.
 static juce::Component* findCurrent(juce::Component& root, const juce::String& id) {
  if(root.getComponentID()==id)return &root;
@@ -60,6 +84,7 @@ static bool offscreenEditorSmoke(juce::AudioProcessor& processor) {
 int main(int argc,char** argv){
  std::unique_ptr<juce::ScopedJuceInitialiser_GUI> gui;if(argc>1)gui=std::make_unique<juce::ScopedJuceInitialiser_GUI>();
  if(!preparedQualityTest()){std::cerr<<"Prepared quality test failed\n";return 1;}
+ if(!liveQualityTest()){std::cerr<<"Live quality test failed\n";return 1;}
  std::unique_ptr<juce::AudioProcessor> a(createPluginFilter()),b(createPluginFilter());
  auto* gain=a->getParameters()[1];gain->setValueNotifyingHost(.72f);
  juce::MemoryBlock state;a->getStateInformation(state);b->setStateInformation(state.getData(),static_cast<int>(state.getSize()));

@@ -71,6 +71,12 @@ public:
         sampleRate_=std::isfinite(sampleRate)&&sampleRate>=8000.&&sampleRate<=384000.?sampleRate:48000.;
         updateCoefficients();reset();
     }
+    // Retune an already prepared bank. Coefficients were built during prepare.
+    bool retunePreparedQuality(int q) noexcept {
+        if(!aligned_||(q!=1&&q!=2&&q!=4&&q!=8))return false;
+        preparedQuality_=q;for(auto& channel:*aligned_)for(auto& filter:channel)filter.prepare(q);
+        reset();return true;
+    }
     void reset() noexcept {
         for(auto& s:state_)s={};
         for(auto& channel:oversamplers_)for(auto& filter:channel)filter.reset();

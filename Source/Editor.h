@@ -315,8 +315,10 @@ class Editor final : public juce::AudioProcessorEditor,
             + static_cast<int>(snapshot.config.useLimiter) + static_cast<int>(snapshot.config.useStereo)
             + static_cast<int>(snapshot.config.useDynamics) + static_cast<int>(snapshot.config.useDynamicEq)) + " allowed");
         const bool refMode=brainRefMatch.getToggleState();
-        brainAnalyse.setButtonText(active ? "CANCEL" : refMode?"LEARN / MATCH":"LEARN MIX");
-        brainRefCapture.setEnabled(!active);brainRefFile.setEnabled(!active);brainSaveProfile.setVisible(showingBrain);brainSaveProfile.setEnabled(!active&&masterlab::validMasterCharacter(snapshot.reference.character));brainRefMatch.setEnabled(!active&&snapshot.reference.valid);
+        const bool qualityPending=processor.qualityChanging.load()||processor.requestedExciterQuality.load()!=processor.activeExciterQuality.load();
+        brainAnalyse.setButtonText(active ? "CANCEL" : qualityPending?"QUALITY PENDING":refMode?"LEARN / MATCH":"LEARN MIX");
+        brainAnalyse.setEnabled(active||!qualityPending);
+        brainRefCapture.setEnabled(!active&&!qualityPending);brainRefFile.setEnabled(!active);brainSaveProfile.setVisible(showingBrain);brainSaveProfile.setEnabled(!active&&masterlab::validMasterCharacter(snapshot.reference.character));brainRefMatch.setEnabled(!active&&snapshot.reference.valid);
         brainRefMatch.setButtonText(refMode?"MATCH: ON":"MATCH REF");
         if(!masterlab::validMasterCharacter(snapshot.reference.character))brainCharacter.setToggleState(false,juce::dontSendNotification);brainCharacter.setVisible(showingBrain&&refMode);brainCharacter.setEnabled(!active&&masterlab::validMasterCharacter(snapshot.reference.character));brainCharacter.setButtonText(brainCharacter.getToggleState()?"EQ + CHARACTER":"EQ ONLY");
         brainTarget.setVisible(showingBrain&&!refMode);brainLabels[2].setText(refMode?"Match scope":"Target loudness",juce::dontSendNotification);
@@ -332,6 +334,7 @@ class Editor final : public juce::AudioProcessorEditor,
         brainApply.setEnabled(snapshot.phase == masterlab::BrainPhase::Ready && snapshot.proposal.valid && snapshot.proposal.previewVerified && !stale);
 
         juce::String report = juce::String(snapshot.message) + "\n";
+        if(processor.qualityChanging.load()||processor.requestedExciterQuality.load()!=processor.activeExciterQuality.load())report += "\nQUALITY PENDING: finish the exciter quality change before LEARN or Apply.\n";
         if(snapshot.reference.valid)report += "\nSTORED REFERENCE: "+juce::String(snapshot.reference.seconds,1)+" s | "+lufsText(snapshot.reference.integrated)+" LUFS-I | five-band energy. Save Profile to keep it.\n";
         if(snapshot.reference.character.valid){const auto& c=snapshot.reference.character;report += "CHARACTER TARGET: "+juce::String(c.crestDb,1)+" dB crest | "+juce::String(c.sidePercent,1)+"% side energy | "+juce::String(c.spreadDb,1)+" dB short-window spread.\n";}
         if(refMode)report += (brainCharacter.getToggleState()?"SCOPE: EQ + compression + stereo (experimental). Limiter, routing and color unchanged.\n":"SCOPE: EQ only. Other processors unchanged.\n") + juce::String("EQ cap +/- ")+juce::String(3*brainRefAmount.getValue()/100.,2)+" dB per band. Amount limits correction; not wet/dry.\n";

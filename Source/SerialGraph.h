@@ -1,6 +1,6 @@
 #pragma once
 #include "Stabilizer.h"
-#include "HarmonicExciter.h"
+#include "LiveExciterQuality.h"
 #include "AnalogColor.h"
 #include "BassArchitect.h"
 #include "TransientSculptor.h"
@@ -61,7 +61,7 @@ class SerialGraph {
   }
  };
  // Fixed post-graph slot: does NOT participate in the legacy six-family 720 permutations.
- HarmonicExciter harmonicExciter;
+ LiveExciterQuality harmonicExciter;
  AnalogColor analogColor;
  BassArchitect bassArchitect;
  TransientSculptor transientSculptor;
@@ -70,7 +70,7 @@ class SerialGraph {
  ModuleOrder requested{5,0,1,2,3,4};bool requestedParallel=false;std::array<bool,6> requestedPresent{},requestedEnabled{true,true,true,true,true,true};
  std::array<std::array<float,128>,2> scratch{};std::array<float,128> trace{};
 public:
- void prepare(double rate,bool legacy=false,int code=0,int exciterQuality=0){rate=std::isfinite(rate)&&rate>=8000&&rate<=384000?rate:48000;harmonicExciter.prepare(rate,exciterQuality);analogColor.prepare(rate);bassArchitect.prepare(rate);transientSculptor.prepare(rate);finalTruePeak.prepare(rate);requested=decodeOrder(code,legacy);active=0;progress=1;step=static_cast<float>(1/(rate*.02));for(auto& b:banks){b.order=requested;b.engine.prepare(rate);b.stereo.prepare(rate);b.dynamics.prepare(rate);b.dynamicEq.prepare(rate);b.stabilizer.prepare(rate);b.parallel=requestedParallel;b.present=requestedPresent;b.enabled=requestedEnabled;b.prepareParallel(rate);b.alignPosition=0;for(auto& module:b.alignment)for(auto& channel:module)channel.assign(static_cast<size_t>(b.engine.latency()+1),0);}}
+ void prepare(double rate,bool legacy=false,int code=0,int exciterQuality=0,bool liveExciterQuality=false){rate=std::isfinite(rate)&&rate>=8000&&rate<=384000?rate:48000;harmonicExciter.prepare(rate,exciterQuality,liveExciterQuality);analogColor.prepare(rate);bassArchitect.prepare(rate);transientSculptor.prepare(rate);finalTruePeak.prepare(rate);requested=decodeOrder(code,legacy);active=0;progress=1;step=static_cast<float>(1/(rate*.02));for(auto& b:banks){b.order=requested;b.engine.prepare(rate);b.stereo.prepare(rate);b.dynamics.prepare(rate);b.dynamicEq.prepare(rate);b.stabilizer.prepare(rate);b.parallel=requestedParallel;b.present=requestedPresent;b.enabled=requestedEnabled;b.prepareParallel(rate);b.alignPosition=0;for(auto& module:b.alignment)for(auto& channel:module)channel.assign(static_cast<size_t>(b.engine.latency()+1),0);}}
  void reset()noexcept{harmonicExciter.reset();analogColor.reset();bassArchitect.reset();transientSculptor.reset();finalTruePeak.reset();progress=1;active=0;for(auto& b:banks){b.order=requested;b.enabled=requestedEnabled;b.engine.reset();b.stereo.reset();b.dynamics.reset();b.dynamicEq.reset();b.stabilizer.reset();b.parallel=requestedParallel;b.present=requestedPresent;b.branchEnergy={};b.compensationSlew.value=b.compensated?1.f:0.f;b.alignPosition=0;for(size_t i=0;i<6;++i){b.trimSlew[i].value=dbGain(b.targetTrimDb[i]);b.mixSlew[i].value=b.targetMix[i];}for(auto& module:b.alignment)for(auto& channel:module)std::fill(channel.begin(),channel.end(),0);}}
  int latency()const noexcept{return banks[active].engine.latency()+FinalTruePeak::latencySamples+harmonicExciter.preparedLatency();}
  void parameters(float hz,float db,float q,float ceiling,bool eq,bool lim)noexcept{for(auto& b:banks)b.engine.parameters(hz,db,q,ceiling,eq,lim);}
@@ -82,6 +82,9 @@ public:
  void dynamicEqSettings(DynamicEqSettings c)noexcept{for(auto& b:banks)b.dynamicEq.settings(c);}
  void stabilizerSettings(StabilizerSettings c)noexcept{for(auto& b:banks)b.stabilizer.settings(c);}
  void harmonicExciterSettings(HarmonicExciterSettings c)noexcept{c.oversample2x=false;harmonicExciter.settings(c);}
+ bool requestExciterQuality(int q)noexcept{return harmonicExciter.request(q);}
+ int exciterQuality()const noexcept{return harmonicExciter.quality();}
+ bool exciterQualityChanging()const noexcept{return harmonicExciter.changing();}
  HarmonicExciterReading harmonicExciterRead()const noexcept{return harmonicExciter.reading();}
  void analogColorSettings(AnalogColorSettings c)noexcept{analogColor.settings(c);}
  void bassArchitectSettings(BassArchitectSettings c)noexcept{bassArchitect.settings(c);}

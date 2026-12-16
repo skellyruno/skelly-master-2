@@ -46,7 +46,7 @@ public:
         setLookAndFeel(&theme);
         addAndMakeVisible(inChain); addAndMakeVisible(active);
         addAndMakeVisible(qualityButton);qualityButton.setComponentID("exciter-quality");qualityButton.setTitle("Exciter oversampling quality");
-        qualityButton.setTooltip("Cycle Legacy, 1x, 2x, 4x and 8x. Requested mode takes effect on the next host prepare or project reload; only the exciter is oversampled.");
+        qualityButton.setTooltip("Cycle Legacy, 1x, 2x, 4x and 8x. Prepared 1x-8x modes warm up and crossfade during processing. Entering or leaving Legacy requires host prepare or project reload. Only the exciter is oversampled.");
         qualityButton.onClick=[this]{const int q=processor.requestedExciterQuality.load();processor.requestExciterQuality(q==0?1:q==8?0:q*2);refreshQuality();};refreshQuality();
         inChain.setComponentID("exciter-present"); active.setComponentID("exciter-active");
         presenceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.state, "exciterPresent", inChain);
@@ -98,6 +98,6 @@ public:
             g.setFont(theme.font(10.f));g.drawFittedText(juce::String(std::array<const char*,4>{"LOW","MID","HIGH","AIR"}[i])+"  "+postui::db(level),x,y+37,w-8,18,juce::Justification::left,1);
         }
         g.setColour(StudioTheme::mutedText); g.setFont(theme.font(10.f));
-        g.drawFittedText(processor.requestedExciterQuality.load()!=processor.activeExciterQuality.load()?"QUALITY PENDING - reload project or reprepare audio engine to apply.":"Exciter quality only. Final true-peak protection is a separate downstream module.",20,getHeight()-30,getWidth()-40,20,juce::Justification::left,1);
+        g.drawFittedText(processor.qualityChanging.load()?"QUALITY TRANSITION - warming and crossfading at fixed latency.":processor.requestedExciterQuality.load()!=processor.activeExciterQuality.load()?((processor.requestedExciterQuality.load()==0||processor.activeExciterQuality.load()==0)?"QUALITY PENDING - reload or reprepare to enter/leave Legacy.":"QUALITY PENDING - play audio to warm and switch."):"Exciter quality only. Final true-peak protection is a separate downstream module.",20,getHeight()-30,getWidth()-40,20,juce::Justification::left,1);
     }
 };
