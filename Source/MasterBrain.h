@@ -116,7 +116,7 @@ class MasterBrain final : private juce::Thread {
     try{verifyBrainProposal(proposal,verification->features,verification->config,verification->previewLeft,verification->previewRight,abort);
       if(proposal.valid&&proposal.previewVerified&&!abort()){
        auto candidate=verification->config.baseline;for(const auto& change:proposal.changes)for(size_t k=0;k<parameterCount;++k)if(parameterId(k)==change.first)candidate[k]=change.second;
-       auto pair=buildAuditionPair(verification->previewLeft,verification->previewRight,verification->features.rate,verification->config.baseline,candidate,abort);if(pair.valid)renderedAudition=std::make_shared<AuditionPair>(std::move(pair));
+       auto pair=buildAuditionPair(verification->previewLeft,verification->previewRight,verification->features.rate,verification->config.baseline,candidate,abort,verification->config.exciterQuality);if(pair.valid)renderedAudition=std::make_shared<AuditionPair>(std::move(pair));
       }}
     catch(const std::exception&){proposal.valid=false;proposal.previewVerified=false;proposal.warnings.push_back("DSP verification failed. No parameters changed; Apply disabled.");}
     std::scoped_lock lock(mutex);
@@ -158,7 +158,7 @@ public:
  void cancelUI(){cancelRT();std::scoped_lock lock(mutex);active.store(0);pendingImport.reset();auditionPair.reset();snapshot.phase=BrainPhase::Cancelled;snapshot.proposal={};snapshot.message="Analysis cancelled. No parameters changed.";}
  void reviseUI(BrainConfig config){
   std::scoped_lock lock(mutex);if(snapshot.phase==BrainPhase::Pending||snapshot.phase==BrainPhase::Analysing||snapshot.phase==BrainPhase::Validating)return;
-  config=cleanBrainConfig(config);config.dynamicsMode=snapshot.config.dynamicsMode;config.existingEq=snapshot.config.existingEq;config.existingEqEnabled=snapshot.config.existingEqEnabled;config.hasBaseline=snapshot.config.hasBaseline;config.baseline=snapshot.config.baseline;
+  config=cleanBrainConfig(config);config.dynamicsMode=snapshot.config.dynamicsMode;config.existingEq=snapshot.config.existingEq;config.existingEqEnabled=snapshot.config.existingEqEnabled;config.hasBaseline=snapshot.config.hasBaseline;config.baseline=snapshot.config.baseline;config.exciterQuality=snapshot.config.exciterQuality;
   auditionPair.reset();const bool durationChanged=config.seconds!=snapshot.config.seconds||config.referenceMatch!=snapshot.config.referenceMatch||config.referenceCharacter!=snapshot.config.referenceCharacter||snapshot.config.captureReference;snapshot.config=config;
   if(job&&snapshot.phase==BrainPhase::Ready&&!durationChanged){job->config=config;snapshot.proposal={};snapshot.phase=BrainPhase::Validating;snapshot.message="Rechecking the captured fragment through DSP.";}
   else {snapshot.phase=BrainPhase::Idle;snapshot.progress=0;snapshot.proposal={};snapshot.message="Settings changed. Analyse a new fragment.";}

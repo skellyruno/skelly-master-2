@@ -17,6 +17,10 @@ public:
  juce::AudioProcessorValueTreeState state;
  masterlab::MasterBrain brain;
  std::vector<float> brainBaseline;
+ // Quality changes are staged until host preparation. No live PDC mutation.
+ std::atomic<int> requestedExciterQuality{0},activeExciterQuality{0};
+ int brainBaselineQuality=0;
+ bool requestExciterQuality(int q) noexcept {if(q!=0&&q!=1&&q!=2&&q!=4&&q!=8)return false;requestedExciterQuality.store(q);return true;}
  masterlab::SerialGraph engine;
  masterlab::LimiterMeter limiterMeter;
  masterlab::WindowMeter inputMeter,outputMeter;
@@ -119,7 +123,7 @@ public:
  bool acceptsMidi()const override{return false;}bool producesMidi()const override{return false;}double getTailLengthSeconds()const override{return .1;}
  int getNumPrograms()override{return 1;}int getCurrentProgram()override{return 0;}void setCurrentProgram(int)override{}const juce::String getProgramName(int)override{return "Default";}void changeProgramName(int,const juce::String&)override{}
  bool isBusesLayoutSupported(const BusesLayout& l)const override{return l.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();}
- void prepareToPlay(double sr,int)override{masterlab::configureGraph(engine,[&](size_t i){return parameters[i]->load();});engine.prepare(sr,parameters[6]->load()>.5f,static_cast<int>(parameters[138]->load()));displayRate.store(std::isfinite(sr)&&sr>=8000&&sr<=384000?sr:48000);limiterMeter.prepare(displayRate.load());inputMeter.prepare(displayRate.load());outputMeter.prepare(displayRate.load());inputLoudness.prepare(displayRate.load());outputLoudness.prepare(displayRate.load());brain.prepare(displayRate.load());audition.prepare(displayRate.load());auditionMode.store(0);auditionReady.store(false);updateModules();setLatencySamples(engine.latency());for(auto& channel:hostDryDelay)channel.assign(static_cast<size_t>(engine.latency()+1),0);hostDryPosition=0;hostBypassMix=0;hostBypassTarget=false;hostBypassStep=static_cast<float>(1/(std::isfinite(sr)&&sr>=8000&&sr<=384000?sr*.02:960.));}
+ void prepareToPlay(double sr,int)override{masterlab::configureGraph(engine,[&](size_t i){return parameters[i]->load();});const int preparedQuality=requestedExciterQuality.load();engine.prepare(sr,parameters[6]->load()>.5f,static_cast<int>(parameters[138]->load()),preparedQuality);activeExciterQuality.store(preparedQuality);displayRate.store(std::isfinite(sr)&&sr>=8000&&sr<=384000?sr:48000);limiterMeter.prepare(displayRate.load());inputMeter.prepare(displayRate.load());outputMeter.prepare(displayRate.load());inputLoudness.prepare(displayRate.load());outputLoudness.prepare(displayRate.load());brain.prepare(displayRate.load());audition.prepare(displayRate.load());auditionMode.store(0);auditionReady.store(false);updateModules();setLatencySamples(engine.latency());for(auto& channel:hostDryDelay)channel.assign(static_cast<size_t>(engine.latency()+1),0);hostDryPosition=0;hostBypassMix=0;hostBypassTarget=false;hostBypassStep=static_cast<float>(1/(std::isfinite(sr)&&sr>=8000&&sr<=384000?sr*.02:960.));}
  void releaseResources()override{}void reset()override{audition.reset();auditionMode.store(0);auditionReady.store(false);brain.cancelRT();engine.reset();updateModules();inputMeter.reset();outputMeter.reset();inputLoudness.reset();outputLoudness.reset();limiterMeter.prepare(displayRate.load());for(auto& channel:hostDryDelay)std::fill(channel.begin(),channel.end(),0);hostDryPosition=0;hostBypassMix=hostBypassTarget?1.f:0.f;}
  void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer&)override{renderAudio(b,false);}
  void processBlockBypassed(juce::AudioBuffer<float>& b,juce::MidiBuffer&)override{renderAudio(b,true);}
@@ -157,14 +161,14 @@ public:
  int s1,n1,s2,n2;fifo.prepareToWrite(b.getNumSamples(),s1,n1,s2,n2);
  for(int j=0;j<n1;++j){traceL[s1+j]=b.getSample(0,j);traceR[s1+j]=b.getSample(1,j);}for(int j=0;j<n2;++j){traceL[s2+j]=b.getSample(0,n1+j);traceR[s2+j]=b.getSample(1,n1+j);}fifo.finishedWrite(n1+n2);
  }
- void getStateInformation(juce::MemoryBlock& dest)override{auto xml=state.copyState().createXml();copyXmlToBinary(*xml,dest);}
+ void getStateInformation(juce::MemoryBlock& dest)override{auto snapshot=state.copyState();snapshot.setProperty("exciterQuality",requestedExciterQuality.load(),nullptr);auto xml=snapshot.createXml();copyXmlToBinary(*xml,dest);}
  juce::ValueTree parseState(const void* data,int size){
   if(data==nullptr||size<=0||size>1024*1024)return {};
   auto xml=getXmlFromBinary(data,size);if(!xml)return {};
   return masterlab::validateState(juce::ValueTree::fromXml(*xml),state,getParameters());
  }
  void setStateInformation(const void* data,int size)override{
-  auto validated=parseState(data,size);if(validated.isValid())state.replaceState(validated);
+  auto validated=parseState(data,size);if(validated.isValid()){requestExciterQuality(static_cast<int>(validated["exciterQuality"]));state.replaceState(validated);}
  }
  // UI/control thread only. Snapshot flushes pending parameter values before transaction boundaries.
  void beginUiTransaction(const juce::String& name){state.copyState();undoManager.beginNewTransaction(name);}
@@ -194,13 +198,14 @@ public:
   }finishUiTransaction();
  }
  void startBrainUI(masterlab::BrainConfig config){
+  brainBaselineQuality=activeExciterQuality.load();config.exciterQuality=brainBaselineQuality;
   brainBaseline.clear();for(auto* parameter:parameters)brainBaseline.push_back(parameter->load());
   config.hasBaseline=true;for(size_t i=0;i<parameters.size();++i)config.baseline[i]=parameters[i]->load();
   config.existingEqEnabled=parameters[4]->load()>.5f&&parameters[86]->load()>.5f;config.dynamicsMode=static_cast<int>(parameters[100]->load());
   for(size_t i=0;i<16;++i){size_t offset=i==0?0:7+(i-1)*3;config.existingEq[i]={parameters[offset]->load(),parameters[offset+1]->load(),parameters[offset+2]->load(),static_cast<int>(parameters[54+i*2]->load()),parameters[55+i*2]->load()>.5f};}
   brain.startUI(config);
  }
- bool brainStaleUI()const {if(brainBaseline.size()!=parameters.size())return true;for(size_t i=0;i<parameters.size();++i)if(parameters[i]->load()!=brainBaseline[i])return true;return false;}
+ bool brainStaleUI()const {if(brainBaselineQuality!=activeExciterQuality.load()||brainBaseline.size()!=parameters.size())return true;for(size_t i=0;i<parameters.size();++i)if(parameters[i]->load()!=brainBaseline[i])return true;return false;}
  bool applyBrainUI(){
   auto result=brain.readUI();if(result.phase!=masterlab::BrainPhase::Ready||!result.proposal.valid||!result.proposal.previewVerified||brainStaleUI())return false;
   for(const auto& [id,value]:result.proposal.changes){auto* parameter=state.getParameter(id);if(!parameter||!std::isfinite(value)||value<parameter->getNormalisableRange().start||value>parameter->getNormalisableRange().end)return false;}

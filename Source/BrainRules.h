@@ -13,6 +13,7 @@ struct BrainReference {std::array<double,5> shares{}; double rate=0,seconds=0;fl
 struct BrainConfig {
  int genre=0,style=0,seconds=8;float targetLufs=-14,ceiling=-1,intensity=1;
  bool captureReference=false,referenceMatch=false,referenceCharacter=false;float referenceAmount=1.f;BrainReference reference{};
+ int exciterQuality=0; // Active prepared quality, not a proposed parameter.
  bool automaticModules=true;
  bool useStabilizer=true;
  bool useEq=true,useLimiter=true,existingEqEnabled=true,useStereo=true,useDynamics=true,useDynamicEq=true;int dynamicsMode=0;
@@ -44,6 +45,7 @@ struct BrainProposal {
 inline constexpr std::array<const char*,9> brainGenres{"Rock","Punk","Post-Punk","Dark Wave","Electronic","Techno","Ambient","Pop","Acoustic"};
 inline constexpr std::array<const char*,4> brainStyles{"Transparent","Analog","Aggressive","Atmospheric"};
 inline BrainConfig cleanBrainConfig(BrainConfig c){
+ if(c.exciterQuality!=1&&c.exciterQuality!=2&&c.exciterQuality!=4&&c.exciterQuality!=8)c.exciterQuality=0;
  c.genre=std::clamp(c.genre,0,8);c.style=std::clamp(c.style,0,3);if(c.seconds!=8&&c.seconds!=16&&c.seconds!=30&&c.seconds!=60)c.seconds=8;
  c.targetLufs=std::clamp(clean(c.targetLufs),-24.f,-8.f);c.ceiling=std::clamp(clean(c.ceiling),-6.f,-.1f);c.intensity=std::clamp(clean(c.intensity),.25f,1.5f);c.referenceAmount=std::clamp(clean(c.referenceAmount),0.f,1.f);c.referenceCharacter=c.referenceMatch&&c.referenceCharacter;return c;
 }

@@ -9,11 +9,11 @@ struct AuditionPair {
 };
 // Offline only. Both branches start from the same graph reset and are aligned
 // using reported latency, then the same held-out section is extracted.
-template<class Cancel> AuditionPair buildAuditionPair(const std::vector<float>& left,const std::vector<float>& right,double rate,const std::array<float,parameterCount>& baseline,const std::array<float,parameterCount>& candidate,Cancel cancel){
+template<class Cancel> AuditionPair buildAuditionPair(const std::vector<float>& left,const std::vector<float>& right,double rate,const std::array<float,parameterCount>& baseline,const std::array<float,parameterCount>& candidate,Cancel cancel,int exciterQuality=0){
  AuditionPair pair; if(!std::isfinite(rate)||rate<40000||rate>192000||left.size()!=right.size()||left.size()<static_cast<size_t>(rate*8)||left.size()>static_cast<size_t>(rate*16.01)||cancel())return pair;
  pair.rate=rate;const size_t start=left.size()/2,frames=std::min(left.size()-start,static_cast<size_t>(rate*4));
  auto render=[&](const auto& values,auto& out,float& lufs)->bool{
-  SerialGraph graph;configureGraph(graph,[&](size_t k){return values[k];});graph.prepare(rate,values[6]>.5f,static_cast<int>(values[138]));const size_t latency=graph.latency(),total=start+frames+latency;
+  SerialGraph graph;configureGraph(graph,[&](size_t k){return values[k];});graph.prepare(rate,values[6]>.5f,static_cast<int>(values[138]),exciterQuality);const size_t latency=graph.latency(),total=start+frames+latency;
   LoudnessMeter meter;meter.prepare(rate);for(auto& c:out)c.resize(frames);std::array<float,128> l{},r{},trace{};
   for(size_t offset=0;offset<total;offset+=128){if(cancel())return false;int n=static_cast<int>(std::min(size_t(128),total-offset));for(int i=0;i<n;++i){auto idx=offset+i;l[i]=idx<start+frames?left[idx]:0;r[i]=idx<start+frames?right[idx]:0;if(!std::isfinite(l[i])||!std::isfinite(r[i]))return false;}
    graph.process(l.data(),r.data(),n,values[6]>.5f,trace.data());for(int i=0;i<n;++i){size_t idx=offset+i;if(idx<start+latency||idx>=total)continue;if(!std::isfinite(l[i])||!std::isfinite(r[i]))return false;size_t k=idx-start-latency;out[0][k]=l[i];out[1][k]=r[i];meter.push(l[i],r[i]);}}

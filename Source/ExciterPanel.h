@@ -9,6 +9,12 @@
 class ExciterPanel final : public juce::Component {
     Processor& processor;
     StudioTheme& theme;
+    juce::TextButton qualityButton;
+    void refreshQuality(){
+        const int activeQ=processor.activeExciterQuality.load(), requestedQ=processor.requestedExciterQuality.load();
+        const auto label=[](int q){return q?juce::String(q)+"x":juce::String("LEGACY");};
+        qualityButton.setButtonText("OS: "+label(activeQ)+(activeQ==requestedQ?juce::String():" > "+label(requestedQ)));
+    }
     juce::ToggleButton inChain{"In chain"}, active{"Active"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> presenceAttachment, activeAttachment;
     struct Knob {
@@ -39,6 +45,9 @@ public:
         setComponentID("harmonic-exciter-panel");
         setLookAndFeel(&theme);
         addAndMakeVisible(inChain); addAndMakeVisible(active);
+        addAndMakeVisible(qualityButton);qualityButton.setComponentID("exciter-quality");qualityButton.setTitle("Exciter oversampling quality");
+        qualityButton.setTooltip("Cycle Legacy, 1x, 2x, 4x and 8x. Requested mode takes effect on the next host prepare or project reload; only the exciter is oversampled.");
+        qualityButton.onClick=[this]{const int q=processor.requestedExciterQuality.load();processor.requestExciterQuality(q==0?1:q==8?0:q*2);refreshQuality();};refreshQuality();
         inChain.setComponentID("exciter-present"); active.setComponentID("exciter-active");
         presenceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.state, "exciterPresent", inChain);
         activeAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.state, "exciterOn", active);
@@ -52,14 +61,15 @@ public:
         }}) addKnob(entry.first, entry.second);
     }
     ~ExciterPanel() override { setLookAndFeel(nullptr); }
-    void update(const Processor::ResponseFrame& frame) { reading = frame.exciter; repaint(); }
+    void update(const Processor::ResponseFrame& frame) { reading = frame.exciter; refreshQuality(); repaint(); }
     juce::Slider* controlForParameter(const juce::String& id) {
         for (auto& knob : knobs) if (knob->slider.getComponentID() == id) return &knob->slider;
         return nullptr;
     }
 
     void resized() override {
-        inChain.setBounds(20, 14, 114, 26); active.setBounds(142, 14, 106, 26);
+        inChain.setBounds(20, 14, 114, 26); active.setBounds(142, 14, 90, 26);
+        qualityButton.setBounds(235,14,std::min(154,std::max(0,getWidth()-465)),26);
         postui::layout(getWidth(),getHeight(),(int)knobs.size(),5,[&](int i,int x,int y,int w,int h){
             knobs[i]->label.setBounds(x,y,w,20);knobs[i]->slider.setBounds(x,y+20,w,h-24);
             knobs[i]->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,std::min(108,w-12),24);
@@ -88,6 +98,6 @@ public:
             g.setFont(theme.font(10.f));g.drawFittedText(juce::String(std::array<const char*,4>{"LOW","MID","HIGH","AIR"}[i])+"  "+postui::db(level),x,y+37,w-8,18,juce::Justification::left,1);
         }
         g.setColour(StudioTheme::mutedText); g.setFont(theme.font(10.f));
-        g.drawText("Output follows all previous processors. Not true-peak limited after this stage.", 20, getHeight() - 30, getWidth() - 40, 20, juce::Justification::left);
+        g.drawFittedText(processor.requestedExciterQuality.load()!=processor.activeExciterQuality.load()?"QUALITY PENDING - reload project or reprepare audio engine to apply.":"Exciter quality only. Final true-peak protection is a separate downstream module.",20,getHeight()-30,getWidth()-40,20,juce::Justification::left,1);
     }
 };

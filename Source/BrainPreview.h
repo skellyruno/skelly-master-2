@@ -8,12 +8,12 @@
 #include <optional>
 namespace masterlab {
 struct BrainPreviewResult {MasterCharacter character{};float lufs=-120,peak=0,spread=0,gr95=0;double reconstructedPeak=0;bool complete=false;double referenceError=std::numeric_limits<double>::infinity();};
-template<class Cancel> BrainPreviewResult renderBrainPreview(const std::vector<float>& left,const std::vector<float>& right,double rate,const std::array<float,parameterCount>& values,Cancel cancel,const BrainReference* reference=nullptr,bool trainingOnly=false,bool measurePeak=false){
+template<class Cancel> BrainPreviewResult renderBrainPreview(const std::vector<float>& left,const std::vector<float>& right,double rate,const std::array<float,parameterCount>& values,Cancel cancel,const BrainReference* reference=nullptr,bool trainingOnly=false,bool measurePeak=false,int exciterQuality=0){
  if(left.empty()||left.size()!=right.size()||!std::isfinite(rate)||rate<8000||rate>384000)return {};
  const size_t frames=trainingOnly?left.size()/2:left.size();
  if(!frames||cancel())return {};
  for(size_t i=0;i<frames;++i){if((i%4096==0&&cancel())||!std::isfinite(left[i])||!std::isfinite(right[i]))return {};}
- SerialGraph graph;auto get=[&](size_t i){return values[i];};configureGraph(graph,get);graph.prepare(rate,values[6]>.5f,static_cast<int>(values[138]));
+ SerialGraph graph;auto get=[&](size_t i){return values[i];};configureGraph(graph,get);graph.prepare(rate,values[6]>.5f,static_cast<int>(values[138]),exciterQuality);
  LoudnessMeter loudness;loudness.prepare(rate);BrainDetailAnalyzer dynamics;dynamics.prepare(rate,left.size()/rate);
  std::array<float,128> l{},r{},trace{};std::vector<float> reductions;reductions.reserve(left.size()/128+2);BrainPreviewResult out;
  std::optional<ReferenceTonalMeter> tonal;if(reference){if(!validBrainReference(*reference)||rate<40000)return {};tonal.emplace();tonal->prepare(rate);}
@@ -35,12 +35,12 @@ template<class Cancel> void verifyBrainProposal(BrainProposal& proposal,const Br
   for(const auto& change:proposal.changes){const auto it=std::find(ids.begin(),ids.end(),change.first);const auto i=static_cast<size_t>(it-ids.begin());if(!std::isfinite(change.second)||!(i<3||i==4||(i>=7&&i<52)||(i>=54&&i<87))){proposal.valid=false;proposal.warnings.push_back("Reference proposal contains an invalid or non-EQ parameter; Apply disabled.");return;}}
  }
  const auto initiallyProposed=values;
- auto render=[&](const auto& v){++proposal.previewPasses;return renderBrainPreview(left,right,features.rate,v,cancel,config.referenceMatch?&config.reference:nullptr);};
+ auto render=[&](const auto& v){++proposal.previewPasses;return renderBrainPreview(left,right,features.rate,v,cancel,config.referenceMatch?&config.reference:nullptr,false,false,config.exciterQuality);};
  BrainPreviewResult best;
  if(config.referenceMatch){
   if(config.referenceCharacter){
    if(!validMasterCharacter(config.reference.character)){proposal.valid=false;proposal.warnings.push_back("Character mode requires a valid measured reference profile.");return;}
-   const auto train=[&](const auto& v){++proposal.previewPasses;return renderBrainPreview(left,right,features.rate,v,cancel,&config.reference,true);};
+   const auto train=[&](const auto& v){++proposal.previewPasses;return renderBrainPreview(left,right,features.rate,v,cancel,&config.reference,true,false,config.exciterQuality);};
    auto baseTrain=train(config.baseline);const auto& target=config.reference.character;
    auto score=[&](const BrainPreviewResult& m){return characterDistance(m.character,target)+.15*m.referenceError;};
    if(!baseTrain.complete||!std::isfinite(score(baseTrain))){proposal.valid=false;return;}
@@ -50,7 +50,7 @@ template<class Cancel> void verifyBrainProposal(BrainProposal& proposal,const Br
     if(m.complete&&m.peak<=1.f&&m.referenceError<=baseTrain.referenceError+.15&&score(m)<bestScore-1e-7){bestScore=score(m);selected=c;found=true;}
    }
    if(!found||cancel()){proposal.valid=false;proposal.warnings.push_back("No safe character candidate improved training.");return;}
-   ++proposal.previewPasses;auto baseline=renderBrainPreview(left,right,features.rate,config.baseline,cancel,&config.reference,false,true);++proposal.previewPasses;best=renderBrainPreview(left,right,features.rate,selected,cancel,&config.reference,false,true);
+   ++proposal.previewPasses;auto baseline=renderBrainPreview(left,right,features.rate,config.baseline,cancel,&config.reference,false,true,config.exciterQuality);++proposal.previewPasses;best=renderBrainPreview(left,right,features.rate,selected,cancel,&config.reference,false,true,config.exciterQuality);
    const double before=characterDistance(baseline.character,target),after=characterDistance(best.character,target);
    proposal.referenceBefore=baseline.character;proposal.referenceAfter=best.character;
    proposal.characterBefore=static_cast<float>(before);proposal.characterAfter=static_cast<float>(after);
@@ -63,7 +63,7 @@ template<class Cancel> void verifyBrainProposal(BrainProposal& proposal,const Br
    proposal.warnings.push_back("Descriptive matching, not identification of the original chain. Audition the full song. An independent 8x reconstructed peak check passed; not certified true peak.");return;
   }
   // Rank candidates on training only. The holdout is an acceptance gate, never a search objective.
-  auto train=[&](const auto& v){++proposal.previewPasses;return renderBrainPreview(left,right,features.rate,v,cancel,&config.reference,true);};
+  auto train=[&](const auto& v){++proposal.previewPasses;return renderBrainPreview(left,right,features.rate,v,cancel,&config.reference,true,false,config.exciterQuality);};
   auto baseTrain=train(config.baseline);
   if(!baseTrain.complete||!std::isfinite(baseTrain.referenceError)){proposal.valid=false;proposal.warnings.push_back("Reference training render unavailable; Apply disabled.");return;}
   const float cap=3.f*cleanBrainConfig(config).referenceAmount;
@@ -80,8 +80,8 @@ template<class Cancel> void verifyBrainProposal(BrainProposal& proposal,const Br
   proposal.referenceTrainingBefore=static_cast<float>(baseTrain.referenceError);proposal.referenceTrainingAfter=static_cast<float>(error);proposal.referenceScale=winningScale;
   if(winningScale==0){proposal.valid=false;proposal.warnings.push_back("No training candidate improved the actual chain safely; Apply disabled.");return;}
   values=winner;if(cancel())return;
-  ++proposal.previewPasses;auto baseline=renderBrainPreview(left,right,features.rate,config.baseline,cancel,&config.reference,false,true);
-  ++proposal.previewPasses;best=renderBrainPreview(left,right,features.rate,values,cancel,&config.reference,false,true);
+  ++proposal.previewPasses;auto baseline=renderBrainPreview(left,right,features.rate,config.baseline,cancel,&config.reference,false,true,config.exciterQuality);
+  ++proposal.previewPasses;best=renderBrainPreview(left,right,features.rate,values,cancel,&config.reference,false,true,config.exciterQuality);
   if(!baseline.complete||!best.complete||!std::isfinite(baseline.referenceError)||!std::isfinite(best.referenceError)){proposal.valid=false;proposal.warnings.push_back("Reference output could not be measured reliably. Apply disabled.");return;}
   proposal.referenceBefore=baseline.character;proposal.referenceAfter=best.character;proposal.referencePreviewMeasured=true;proposal.referenceErrorBefore=static_cast<float>(baseline.referenceError);proposal.referenceErrorAfter=static_cast<float>(best.referenceError);
   if(best.referenceError>baseline.referenceError-.05||best.referenceError>baseline.referenceError*.95||best.peak>1.f||!std::isfinite(best.reconstructedPeak)||best.reconstructedPeak>1.){

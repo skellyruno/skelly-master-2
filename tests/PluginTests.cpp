@@ -3,6 +3,23 @@
 #include <memory>
 extern juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 #include "GuiSmoke.h"
+#include "Processor.h"
+static bool preparedQualityTest(){
+ auto p=std::make_unique<Processor>();auto restored=std::make_unique<Processor>();juce::MidiBuffer midi;
+ for(int q:{0,1,2,4,8}){
+  p->setRateAndBufferSizeDetails(48000,257);p->prepareToPlay(48000,257);const int old=p->getLatencySamples();
+  if(!p->requestExciterQuality(q)||p->getLatencySamples()!=old||p->requestExciterQuality(3))return false;
+  juce::MemoryBlock bytes;p->getStateInformation(bytes);restored->setStateInformation(bytes.getData(),static_cast<int>(bytes.getSize()));
+  if(restored->requestedExciterQuality.load()!=q)return false;
+  restored->setRateAndBufferSizeDetails(48000,257);restored->prepareToPlay(48000,257);const int latency=368+(q?56:0);
+  if(restored->getLatencySamples()!=latency||restored->activeExciterQuality.load()!=q)return false;
+  juce::AudioBuffer<float> impulse(2,2048);impulse.clear();impulse.setSample(0,0,.125f);impulse.setSample(1,0,.125f);
+  restored->processBlockBypassed(impulse,midi);if(std::abs(impulse.getSample(0,latency)-.125f)>1e-6f)return false;
+  for(int i=0;i<latency;++i)if(std::abs(impulse.getSample(0,i))>1e-6f)return false;
+  restored->releaseResources();p->releaseResources();
+ }
+ std::cout<<"PASS: prepared quality state, deferred PDC, host bypass at all five modes\n";return true;
+}
 // Offscreen native editor qualification; no X11 desktop peer required.
 static juce::Component* findCurrent(juce::Component& root, const juce::String& id) {
  if(root.getComponentID()==id)return &root;
@@ -27,12 +44,22 @@ static bool offscreenEditorSmoke(juce::AudioProcessor& processor) {
  for(auto id:nav){auto* b=dynamic_cast<juce::Button*>(findCurrent(*editor,id));if(!b||!b->onClick)return false;b->onClick();if(!capture(id))return false;}
  auto* eq=dynamic_cast<juce::Button*>(findCurrent(*editor,"view-eq"));if(!eq||!eq->onClick)return false;eq->onClick();
  for(auto size:{juce::Point<int>(1000,700),juce::Point<int>(1600,1000)}){editor->setSize(size.x,size.y);if(!capture(size.x==1000?"compact":"large"))return false;}
+ auto* modules=dynamic_cast<juce::Button*>(findCurrent(*editor,"module-menu"));if(!modules||!modules->onClick)return false;modules->onClick();
+ auto* open=dynamic_cast<juce::Button*>(findCurrent(*editor,"browser-action-30"));if(!open||!open->onClick)return false;open->onClick();
+ auto* quality=dynamic_cast<juce::Button*>(findCurrent(*editor,"exciter-quality"));if(!quality||!quality->isVisible()||!quality->getParentComponent()->isVisible()||!quality->onClick){std::cerr<<"Quality control not visible\n";return false;}
+ auto* actual=dynamic_cast<Processor*>(&processor);if(!actual)return false;
+ const int oldLatency=processor.getLatencySamples();
+ for(int q:{1,2,4,8,0}){quality->onClick();if(actual->requestedExciterQuality.load()!=q||processor.getLatencySamples()!=oldLatency){std::cerr<<"Quality control cycle mismatch\n";return false;}}
+ quality->onClick();quality->onClick();editor->setSize(1200,800);if(!capture("exciter-quality-pending"))return false;
+ editor->setSize(1000,700);if(quality->getWidth()<100||!capture("exciter-quality-compact"))return false;
+ actual->requestExciterQuality(0);
  editor.reset();
  std::cout<<"PASS: offscreen native editor, seven header widths, eight workspaces, compact/expanded capture, clean editor destruction\n";
  return true;
 }
 int main(int argc,char** argv){
  std::unique_ptr<juce::ScopedJuceInitialiser_GUI> gui;if(argc>1)gui=std::make_unique<juce::ScopedJuceInitialiser_GUI>();
+ if(!preparedQualityTest()){std::cerr<<"Prepared quality test failed\n";return 1;}
  std::unique_ptr<juce::AudioProcessor> a(createPluginFilter()),b(createPluginFilter());
  auto* gain=a->getParameters()[1];gain->setValueNotifyingHost(.72f);
  juce::MemoryBlock state;a->getStateInformation(state);b->setStateInformation(state.getData(),static_cast<int>(state.getSize()));
