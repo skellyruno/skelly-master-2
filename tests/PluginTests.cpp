@@ -1,6 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <iostream>
 #include <memory>
+#include <chrono>
 extern juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 #include "GuiSmoke.h"
 #include "Processor.h"
@@ -74,6 +75,35 @@ static bool lifecycleQualification(){
  }
  std::cout<<"PASS: 4 native instances, 4 sample rates, repeated prepare/release, stopped silence and proposal invalidation; "<<frames*4<<" frames\n";return true;
 }
+// Offline callback stress; timing is diagnostic, not a physical host deadline certificate.
+static bool sustainedPlayback(int seconds){
+ juce::ScopedJuceInitialiser_GUI gui;
+ constexpr int rate=48000,block=256;using Clock=std::chrono::steady_clock;
+ auto p=std::make_unique<Processor>();auto twin=std::make_unique<Processor>();juce::MidiBuffer midi;
+ auto set=[](Processor& instance,const char* id,float value){auto* param=instance.state.getParameter(id);if(!param)return false;param->setValueNotifyingHost(param->convertTo0to1(value));return true;};
+ for(auto* instance:{p.get(),twin.get()}){
+  for(auto id:{"dynamicsPresent","stereoPresent","dynamicEqPresent","stabilizerPresent","exciterPresent","analogPresent","bassPresent","transientPresent","truePeakPresent"})if(!set(*instance,id,1.f))return false;
+  for(auto id:{"exciterAmountLow","exciterAmountMid","exciterAmountHigh","exciterAmountAir"})if(!set(*instance,id,.4f))return false;
+  if(!set(*instance,"exciterDrive",6.f)||!set(*instance,"analogDrive",6.f)||!set(*instance,"bassHarmonics",.3f)||!set(*instance,"transientAttackMid",.2f)||!set(*instance,"gain",2.f)||!set(*instance,"dynThreshold",-24.f))return false;
+  instance->requestExciterQuality(1);instance->setRateAndBufferSizeDetails(rate,block);instance->prepareToPlay(rate,block);
+ }
+ juce::AudioBuffer<float> a(2,block),b(2,block);std::vector<double> durations;const int count=(seconds*rate)/block;durations.reserve(static_cast<size_t>(count));
+ float peak=0;size_t deadlineMisses=0;int switches=0;const double deadline=1000.0*block/rate;
+ for(int k=0;k<count;++k){
+  const int segment=(k*block)/rate;
+  if(k==0||segment!=((k-1)*block)/rate){const int q=std::array<int,4>{1,2,4,8}[static_cast<size_t>(segment%4)];for(auto* instance:{p.get(),twin.get()}){instance->requestExciterQuality(q);instance->parameters[161]->store(segment%2?1.f:0.f);instance->parameters[138]->store(segment%2?719.f:0.f);}++switches;}
+  const bool bypass=segment%7==6;
+  for(int i=0;i<block;++i){const int sample=k*block+i;const double t=static_cast<double>(sample)/rate;const float x=segment%11==10?0.f:static_cast<float>(.19*std::sin(t*6.283185307179586*53)+.13*std::sin(t*6.283185307179586*997)+.06*std::sin(t*6.283185307179586*10003));a.setSample(0,i,x);a.setSample(1,i,x*.83f);}
+  b.makeCopyOf(a,true);
+  const auto start=Clock::now();if(bypass)p->processBlockBypassed(a,midi);else p->processBlock(a,midi);const double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();durations.push_back(ms);if(ms>deadline)++deadlineMisses;
+  if(bypass)twin->processBlockBypassed(b,midi);else twin->processBlock(b,midi);
+  if(p->getLatencySamples()!=424||twin->getLatencySamples()!=424)return false;
+  for(int c=0;c<2;++c)for(int i=0;i<block;++i){const float x=a.getSample(c,i);if(!std::isfinite(x)||x!=b.getSample(c,i))return false;peak=std::max(peak,std::abs(x));}
+ }
+ if(durations.empty())return false;std::sort(durations.begin(),durations.end());
+ std::cout<<"PASS sustained native processor: "<<static_cast<double>(count*block)/rate<<" seconds per instance, "<<static_cast<long long>(count)*block*2<<" aggregate frames, "<<switches<<" quality/routing segments, peak "<<peak<<", callback p99 "<<durations[(durations.size()-1)*99/100]<<" ms, max "<<durations.back()<<" ms, deadline "<<deadline<<" ms, misses "<<deadlineMisses<<"/"<<durations.size()<<" (offline diagnostic)\n";
+ p->releaseResources();twin->releaseResources();return true;
+}
 // Offscreen native editor qualification; no X11 desktop peer required.
 static juce::Component* findCurrent(juce::Component& root, const juce::String& id) {
  if(root.getComponentID()==id)return &root;
@@ -112,6 +142,7 @@ static bool offscreenEditorSmoke(juce::AudioProcessor& processor) {
  return true;
 }
 int main(int argc,char** argv){
+ if(argc>1&&juce::String(argv[1])=="--sustain")return sustainedPlayback(argc>2?std::clamp(juce::String(argv[2]).getIntValue(),1,3600):60)?0:1;
  std::unique_ptr<juce::ScopedJuceInitialiser_GUI> gui;if(argc>1)gui=std::make_unique<juce::ScopedJuceInitialiser_GUI>();
  if(!preparedQualityTest()){std::cerr<<"Prepared quality test failed\n";return 1;}
  if(!liveQualityTest()){std::cerr<<"Live quality test failed\n";return 1;}

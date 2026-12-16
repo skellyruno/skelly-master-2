@@ -84,7 +84,7 @@ public:
    if(stages&1)for(auto& channel:eq)for(size_t k=0;k<bands.size();++k){auto& b=channel[k];const auto& t=targets[k];b.b0+=smooth*(t.b0-b.b0);b.b1+=smooth*(t.b1-b.b1);b.b2+=smooth*(t.b2-b.b2);b.a1+=smooth*(t.a1-b.a1);b.a2+=smooth*(t.a2-b.a2);}
    if(stages&1)for(size_t k=0;k<bandMix.size();++k)bandMix[k]+=smooth*((bands[k].enabled?1.f:0.f)-bandMix[k]);
    float x[2]={clean(left[i]),clean(right[i])};if(stages&1)eqMix+=smooth*((eqOn?1.f:0.f)-eqMix);if(stages&2)limMix+=smooth*((limOn?1.f:0.f)-limMix);
-   auto equalize=[&]{for(int c=0;c<2;++c){float wet=x[c];for(size_t k=0;k<16;++k){float filtered=eq[c][k].tick(wet);wet+=bandMix[k]*(filtered-wet);}x[c]+=eqMix*(wet-x[c]);}};
+   auto equalize=[&]{for(size_t c=0;c<2;++c){float wet=x[c];for(size_t k=0;k<16;++k){float filtered=eq[c][k].tick(wet);wet+=bandMix[k]*(filtered-wet);}x[c]+=eqMix*(wet-x[c]);}};
    if((stages&1)&&!limiterFirst)equalize();
    if(stages&2){
    drive+=smooth*(driveTarget-drive);releaseCoefficient+=smooth*(release-releaseCoefficient);
@@ -97,7 +97,7 @@ public:
    const float target=futurePeak>ceiling?ceiling/futurePeak:1.f;
    gain=target<gain?target:releaseCoefficient*gain+(1-releaseCoefficient)*target;
    const size_t read=(position+1)%delay[0].size();
-   for(int c=0;c<2;++c){delay[c][position]=x[c];const float dry=delay[c][read];const float wet=std::clamp(dry*drive*gain,-ceiling,ceiling);x[c]=dry+limMix*(wet-dry);}
+   for(size_t c=0;c<2;++c){delay[c][position]=x[c];const float dry=delay[c][read];const float wet=std::clamp(dry*drive*gain,-ceiling,ceiling);x[c]=dry+limMix*(wet-dry);}
    position=read;
    if(gainTrace)gainTrace[i]=1+limMix*(gain-1);
    }

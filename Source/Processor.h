@@ -44,16 +44,16 @@ public:
  std::atomic<double> displayRate{48000};
  std::atomic<float> peak{0},rms{0},correlation{0};
  static auto layout(){juce::AudioProcessorValueTreeState::ParameterLayout p;
- p.add(std::make_unique<juce::AudioParameterFloat>("frequency","EQ frequency",juce::NormalisableRange<float>(20,20000,1,.3f),1000));
- p.add(std::make_unique<juce::AudioParameterFloat>("gain","EQ gain",-18,18,0));
+ p.add(std::make_unique<juce::AudioParameterFloat>("frequency","EQ frequency",juce::NormalisableRange<float>(20,20000,1,.3f),1000.f));
+ p.add(std::make_unique<juce::AudioParameterFloat>("gain","EQ gain",-18.f,18.f,0.f));
  p.add(std::make_unique<juce::AudioParameterFloat>("q","EQ Q",.1f,10.f,1.f));
- p.add(std::make_unique<juce::AudioParameterFloat>("ceiling","Sample peak ceiling (dBFS)",-24,0,-1));
+ p.add(std::make_unique<juce::AudioParameterFloat>("ceiling","Sample peak ceiling (dBFS)",-24.f,0.f,-1.f));
  p.add(std::make_unique<juce::AudioParameterBool>("eq","EQ enabled",true));
  p.add(std::make_unique<juce::AudioParameterBool>("lim","Limiter enabled",true));
  p.add(std::make_unique<juce::AudioParameterBool>("order","Limiter before EQ (ceiling applies before EQ)",false));
  for(int band=2;band<=16;++band){const auto id=juce::String(band);const auto title="Band "+id+" ";
- p.add(std::make_unique<juce::AudioParameterFloat>("frequency"+id,title+"frequency",juce::NormalisableRange<float>(20,20000,1,.3f),1000));
- p.add(std::make_unique<juce::AudioParameterFloat>("gain"+id,title+"gain",-18,18,0));
+ p.add(std::make_unique<juce::AudioParameterFloat>("frequency"+id,title+"frequency",juce::NormalisableRange<float>(20,20000,1,.3f),1000.f));
+ p.add(std::make_unique<juce::AudioParameterFloat>("gain"+id,title+"gain",-18.f,18.f,0.f));
  p.add(std::make_unique<juce::AudioParameterFloat>("q"+id,title+"Q",.1f,10.f,1.f));}
  p.add(std::make_unique<juce::AudioParameterFloat>("limiterDrive","Limiter drive (dB)",0.f,24.f,0.f));
  p.add(std::make_unique<juce::AudioParameterFloat>("limiterRelease","Limiter release (ms)",juce::NormalisableRange<float>(10.f,1000.f,.1f,.4f),80.f));
@@ -75,10 +75,10 @@ public:
   number("upwardAmount","Upward maximum gain",0,18,0);number("upwardThreshold","Upward threshold",-60,-6,-36);
   boolean("dynamicEqPresent","Dynamic EQ in chain",false);boolean("dynamicEqOn","Dynamic EQ enabled",true);
   for(int i=0;i<3;++i){auto suffix=juce::String(i+1);auto title="Dynamic EQ "+suffix+" ";
-   p.add(std::make_unique<juce::AudioParameterFloat>("deqFreq"+suffix,title+"frequency",juce::NormalisableRange<float>(20,20000,1,.3f),std::array<float,3>{150,2500,7500}[i]));
-   p.add(std::make_unique<juce::AudioParameterFloat>("deqGain"+suffix,title+"static gain",-12,12,0));p.add(std::make_unique<juce::AudioParameterFloat>("deqQ"+suffix,title+"Q",.2f,6,1));
-   p.add(std::make_unique<juce::AudioParameterFloat>("deqThreshold"+suffix,title+"threshold",-60,0,i==2?-30.f:-24.f));p.add(std::make_unique<juce::AudioParameterFloat>("deqRange"+suffix,title+"dynamic range",-12,12,-3));
-   p.add(std::make_unique<juce::AudioParameterFloat>("deqAttack"+suffix,title+"attack",.1f,100,std::array<float,3>{25,10,3}[i]));p.add(std::make_unique<juce::AudioParameterFloat>("deqRelease"+suffix,title+"release",10,1000,std::array<float,3>{180,120,80}[i]));p.add(std::make_unique<juce::AudioParameterBool>("deqBandOn"+suffix,title+"enabled",true));
+   p.add(std::make_unique<juce::AudioParameterFloat>("deqFreq"+suffix,title+"frequency",juce::NormalisableRange<float>(20,20000,1,.3f),std::array<float,3>{150,2500,7500}[static_cast<size_t>(i)]));
+   p.add(std::make_unique<juce::AudioParameterFloat>("deqGain"+suffix,title+"static gain",-12.f,12.f,0.f));p.add(std::make_unique<juce::AudioParameterFloat>("deqQ"+suffix,title+"Q",.2f,6.f,1.f));
+   p.add(std::make_unique<juce::AudioParameterFloat>("deqThreshold"+suffix,title+"threshold",-60.f,0.f,i==2?-30.f:-24.f));p.add(std::make_unique<juce::AudioParameterFloat>("deqRange"+suffix,title+"dynamic range",-12.f,12.f,-3.f));
+   p.add(std::make_unique<juce::AudioParameterFloat>("deqAttack"+suffix,title+"attack",.1f,100.f,std::array<float,3>{25,10,3}[static_cast<size_t>(i)]));p.add(std::make_unique<juce::AudioParameterFloat>("deqRelease"+suffix,title+"release",10.f,1000.f,std::array<float,3>{180,120,80}[static_cast<size_t>(i)]));p.add(std::make_unique<juce::AudioParameterBool>("deqBandOn"+suffix,title+"enabled",true));
   }
   number("stereoAirWidth","Stereo air width",0,2,1);number("stereoTopSplit","Stereo top crossover",5000,16000,8000);
   p.add(std::make_unique<juce::AudioParameterInt>("chainOrder","Module chain order",0,719,0));
@@ -91,7 +91,7 @@ public:
   constexpr std::array<const char*,6> trimIds{"parallelTrimDynamicEq","parallelTrimDynamics","parallelTrimStereo","parallelTrimEq","parallelTrimLimiter","parallelTrimStabilizer"};
   constexpr std::array<const char*,6> mixIds{"parallelMixDynamicEq","parallelMixDynamics","parallelMixStereo","parallelMixEq","parallelMixLimiter","parallelMixStabilizer"};
   constexpr std::array<const char*,6> names{"Dynamic EQ","Dynamics","Stereo","Spectral EQ","Limiter","Stabilizer"};
-  for(size_t i=0;i<names.size();++i){const auto trimName=juce::String(names[i])+" parallel trim";const auto mixName=juce::String(names[i])+" parallel wet";p.add(std::make_unique<juce::AudioParameterFloat>(trimIds[i],trimName,-24,12,0));p.add(std::make_unique<juce::AudioParameterFloat>(mixIds[i],mixName,0,1,1));}
+  for(size_t i=0;i<names.size();++i){const auto trimName=juce::String(names[i])+" parallel trim";const auto mixName=juce::String(names[i])+" parallel wet";p.add(std::make_unique<juce::AudioParameterFloat>(trimIds[i],trimName,-24.f,12.f,0.f));p.add(std::make_unique<juce::AudioParameterFloat>(mixIds[i],mixName,0.f,1.f,1.f));}
   p.add(std::make_unique<juce::AudioParameterChoice>("dynamicsIntensity","Dynamics intensity",juce::StringArray{"Legacy","Clean","Strong","Extreme"},0));number("dynPunch","Dynamics transient punch",0,100,0);boolean("dynDelta","Dynamics delta monitor",false);
   p.add(std::make_unique<juce::AudioParameterChoice>("stabilizerIntensity","Stabilizer intensity",juce::StringArray{"Legacy","Clean","Strong","Extreme"},0));
   boolean("exciterPresent","Harmonic Exciter post chain",false);boolean("exciterOn","Harmonic Exciter active",true);
@@ -118,9 +118,9 @@ public:
  void updateModules(){
   masterlab::configureModules(engine,[&](size_t i){return parameters[i]->load();});
  }
- Processor():AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),state(*this,&undoManager,"MasterLab",layout()){state.state.setProperty("schemaVersion",16,nullptr);state.state.setProperty("eqInstanceId","eq-0001",nullptr);state.state.setProperty("limiterInstanceId","limiter-0001",nullptr);state.state.setProperty("dynamicEqInstanceId","dynamic-eq-0001",nullptr);state.state.setProperty("dynamicsInstanceId","dynamics-0001",nullptr);state.state.setProperty("stereoInstanceId","stereo-0001",nullptr);state.state.setProperty("stabilizerInstanceId","stabilizer-0001",nullptr);const char* ids[]={"frequency","gain","q","ceiling","eq","lim","order"};for(size_t i=0;i<7;++i)parameters[i]=state.getRawParameterValue(ids[i]);for(int k=2;k<=16;++k){int offset=7+(k-2)*3;const auto suffix=juce::String(k);parameters[offset]=state.getRawParameterValue("frequency"+suffix);parameters[offset+1]=state.getRawParameterValue("gain"+suffix);parameters[offset+2]=state.getRawParameterValue("q"+suffix);}
+ Processor():AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),state(*this,&undoManager,"MasterLab",layout()){state.state.setProperty("schemaVersion",16,nullptr);state.state.setProperty("eqInstanceId","eq-0001",nullptr);state.state.setProperty("limiterInstanceId","limiter-0001",nullptr);state.state.setProperty("dynamicEqInstanceId","dynamic-eq-0001",nullptr);state.state.setProperty("dynamicsInstanceId","dynamics-0001",nullptr);state.state.setProperty("stereoInstanceId","stereo-0001",nullptr);state.state.setProperty("stabilizerInstanceId","stabilizer-0001",nullptr);const char* ids[]={"frequency","gain","q","ceiling","eq","lim","order"};for(size_t i=0;i<7;++i)parameters[i]=state.getRawParameterValue(ids[i]);for(int k=2;k<=16;++k){int offset=7+(k-2)*3;const auto suffix=juce::String(k);parameters[static_cast<size_t>(offset)]=state.getRawParameterValue("frequency"+suffix);parameters[static_cast<size_t>(offset+1)]=state.getRawParameterValue("gain"+suffix);parameters[static_cast<size_t>(offset+2)]=state.getRawParameterValue("q"+suffix);}
  parameters[52]=state.getRawParameterValue("limiterDrive");parameters[53]=state.getRawParameterValue("limiterRelease");
- for(int k=1;k<=16;++k){parameters[54+(k-1)*2]=state.getRawParameterValue("bandType"+juce::String(k));parameters[55+(k-1)*2]=state.getRawParameterValue("bandEnabled"+juce::String(k));}
+ for(int k=1;k<=16;++k){parameters[static_cast<size_t>(54+(k-1)*2)]=state.getRawParameterValue("bandType"+juce::String(k));parameters[static_cast<size_t>(55+(k-1)*2)]=state.getRawParameterValue("bandEnabled"+juce::String(k));}
  for(size_t i=0;i<masterlab::moduleParameterIds.size();++i)parameters[86+i]=state.getRawParameterValue(masterlab::moduleParameterIds[i]);}
  const juce::String getName()const override{return "Skelly Master 2";}
  bool acceptsMidi()const override{return false;}bool producesMidi()const override{return false;}double getTailLengthSeconds()const override{return .1;}
@@ -140,18 +140,18 @@ public:
  if(hostDryDelay[0].empty()){b.clear();return;}
  if(engine.requestExciterQuality(requestedExciterQuality.load())){qualityChanging.store(true);qualityEpoch.fetch_add(1);}
  for(int offset=0;offset<b.getNumSamples();){int length=std::min(128,b.getNumSamples()-offset);
-  for(int i=0;i<length;++i){size_t read=(hostDryPosition+1)%hostDryDelay[0].size();for(int c=0;c<2;++c){inputScratch[c][i]=masterlab::clean(b.getSample(c,offset+i));hostDryDelay[c][hostDryPosition]=inputScratch[c][i];hostDryScratch[c][i]=hostDryDelay[c][read];}hostDryPosition=read;}
+  for(int i=0;i<length;++i){size_t read=(hostDryPosition+1)%hostDryDelay[0].size();for(int c=0;c<2;++c){inputScratch[static_cast<size_t>(c)][static_cast<size_t>(i)]=masterlab::clean(b.getSample(c,offset+i));hostDryDelay[static_cast<size_t>(c)][hostDryPosition]=inputScratch[static_cast<size_t>(c)][static_cast<size_t>(i)];hostDryScratch[static_cast<size_t>(c)][static_cast<size_t>(i)]=hostDryDelay[static_cast<size_t>(c)][read];}hostDryPosition=read;}
   brain.capture(inputScratch[0].data(),inputScratch[1].data(),length);
   engine.process(b.getWritePointer(0,offset),b.getWritePointer(1,offset),length,value(6)>.5f,limiterGainTrace.data());
   activeExciterQuality.store(engine.exciterQuality());qualityChanging.store(engine.exciterQualityChanging());
-  for(int i=0;i<length;++i){hostBypassMix=hostBypassed?std::min(1.f,hostBypassMix+hostBypassStep):std::max(0.f,hostBypassMix-hostBypassStep);limiterGainTrace[i]+=hostBypassMix*(1-limiterGainTrace[i]);for(int c=0;c<2;++c){float wet=b.getSample(c,offset+i);b.setSample(c,offset+i,wet+hostBypassMix*(hostDryScratch[c][i]-wet));}}
+  for(int i=0;i<length;++i){hostBypassMix=hostBypassed?std::min(1.f,hostBypassMix+hostBypassStep):std::max(0.f,hostBypassMix-hostBypassStep);limiterGainTrace[static_cast<size_t>(i)]+=hostBypassMix*(1-limiterGainTrace[static_cast<size_t>(i)]);for(int c=0;c<2;++c){float wet=b.getSample(c,offset+i);b.setSample(c,offset+i,wet+hostBypassMix*(hostDryScratch[static_cast<size_t>(c)][static_cast<size_t>(i)]-wet));}}
   audition.process(b.getWritePointer(0,offset),b.getWritePointer(1,offset),hostDryScratch[0].data(),hostDryScratch[1].data(),length,auditionMode.load(),hostBypassed||isNonRealtime());
   auditionReady.store(audition.ready());
   for(int i=0;i<length;++i){
-   inputMeter.push(inputScratch[0][i],inputScratch[1][i]);outputMeter.push(b.getSample(0,offset+i),b.getSample(1,offset+i));inputLoudness.push(inputScratch[0][i],inputScratch[1][i]);outputLoudness.push(b.getSample(0,offset+i),b.getSample(1,offset+i));
+   inputMeter.push(inputScratch[0][static_cast<size_t>(i)],inputScratch[1][static_cast<size_t>(i)]);outputMeter.push(b.getSample(0,offset+i),b.getSample(1,offset+i));inputLoudness.push(inputScratch[0][static_cast<size_t>(i)],inputScratch[1][static_cast<size_t>(i)]);outputLoudness.push(b.getSample(0,offset+i),b.getSample(1,offset+i));
    masterlab::LimiterFrame frame;
    // The reported envelope includes module and host bypass and route crossfades.
-   if(limiterMeter.push(limiterGainTrace[i],b.getSample(0,offset+i),b.getSample(1,offset+i),frame)){
+   if(limiterMeter.push(limiterGainTrace[static_cast<size_t>(i)],b.getSample(0,offset+i),b.getSample(1,offset+i),frame)){
     int start,n,start2,n2;limiterFifo.prepareToWrite(1,start,n,start2,n2);
     if(n+n2)limiterFrames[static_cast<size_t>(n?start:start2)]=frame;
     limiterFifo.finishedWrite(n+n2);
@@ -194,8 +194,8 @@ public:
  }
  void setModulePresentUI(int kind,bool included){
   if(kind<0||kind>5)return;
-  const char* presence=std::array<const char*,6>{"dynamicEqPresent","dynamicsPresent","stereoPresent","eqPresent","limPresent","stabilizerPresent"}[kind];
-  const char* enabled=std::array<const char*,6>{"dynamicEqOn","dynamicsOn","stereoOn","eq","lim","stabilizerOn"}[kind];
+  const char* presence=std::array<const char*,6>{"dynamicEqPresent","dynamicsPresent","stereoPresent","eqPresent","limPresent","stabilizerPresent"}[static_cast<size_t>(kind)];
+  const char* enabled=std::array<const char*,6>{"dynamicEqOn","dynamicsOn","stereoOn","eq","lim","stabilizerOn"}[static_cast<size_t>(kind)];
   beginUiTransaction(included?"Add and activate module":"Remove module");
   auto set=[&](const juce::String& id,float value){auto* p=state.getParameter(id);p->beginChangeGesture();p->setValueNotifyingHost(p->convertTo0to1(value));p->endChangeGesture();};
   set(presence,included?1.f:0.f);if(included){set(enabled,1);
@@ -209,7 +209,7 @@ public:
   brainBaseline.clear();for(auto* parameter:parameters)brainBaseline.push_back(parameter->load());
   config.hasBaseline=true;for(size_t i=0;i<parameters.size();++i)config.baseline[i]=parameters[i]->load();
   config.existingEqEnabled=parameters[4]->load()>.5f&&parameters[86]->load()>.5f;config.dynamicsMode=static_cast<int>(parameters[100]->load());
-  for(size_t i=0;i<16;++i){size_t offset=i==0?0:7+(i-1)*3;config.existingEq[i]={parameters[offset]->load(),parameters[offset+1]->load(),parameters[offset+2]->load(),static_cast<int>(parameters[54+i*2]->load()),parameters[55+i*2]->load()>.5f};}
+  for(size_t i=0;i<16;++i){size_t offset=i==0?0:7+(i-1)*3;config.existingEq[i]={parameters[static_cast<size_t>(offset)]->load(),parameters[static_cast<size_t>(offset+1)]->load(),parameters[static_cast<size_t>(offset+2)]->load(),static_cast<int>(parameters[54+i*2]->load()),parameters[55+i*2]->load()>.5f};}
   brain.startUI(config);
  }
  bool brainStaleUI()const {if(!audioPrepared.load()||qualityChanging.load()||brainBaselineEpoch!=qualityEpoch.load()||requestedExciterQuality.load()!=activeExciterQuality.load()||brainBaselineQuality!=activeExciterQuality.load()||brainBaseline.size()!=parameters.size())return true;for(size_t i=0;i<parameters.size();++i)if(parameters[i]->load()!=brainBaseline[i])return true;return false;}

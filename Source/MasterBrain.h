@@ -22,10 +22,10 @@ class MasterBrain final : private juce::Thread {
   std::array<std::array<float,32768>,2> samples{};
   std::array<float,65536> left{},right{};
   std::array<double,5> energy{};
-  Job(double rate,BrainConfig cfg,std::uint64_t gen):generation(gen),config(cfg){
-   splitCoefficients={static_cast<float>(1-std::exp(-6.283185307179586*140/rate)),static_cast<float>(1-std::exp(-6.283185307179586*2500/rate)),static_cast<float>(1-std::exp(-6.283185307179586*8000/rate))};
-   features.rate=rate;target=static_cast<std::uint64_t>(std::ceil(rate*cfg.seconds));order=std::clamp(static_cast<int>(std::ceil(std::log2(rate/6))),12,15);size=1<<order;
-   fft=std::make_unique<juce::dsp::FFT>(order);loudness.prepare(rate);detail.prepare(rate,cfg.seconds);if(cfg.captureReference)character.prepare(rate,cfg.seconds);const size_t previewCount=static_cast<size_t>(std::ceil(rate*std::min(16,cfg.seconds)));previewLeft.resize(previewCount);previewRight.resize(previewCount);
+  Job(double sampleRate,BrainConfig cfg,std::uint64_t gen):generation(gen),config(cfg){
+   splitCoefficients={static_cast<float>(1-std::exp(-6.283185307179586*140/sampleRate)),static_cast<float>(1-std::exp(-6.283185307179586*2500/sampleRate)),static_cast<float>(1-std::exp(-6.283185307179586*8000/sampleRate))};
+   features.rate=sampleRate;target=static_cast<std::uint64_t>(std::ceil(sampleRate*cfg.seconds));order=std::clamp(static_cast<int>(std::ceil(std::log2(sampleRate/6))),12,15);size=1<<order;
+   fft=std::make_unique<juce::dsp::FFT>(order);loudness.prepare(sampleRate);detail.prepare(sampleRate,cfg.seconds);if(cfg.captureReference)character.prepare(sampleRate,cfg.seconds);const size_t previewCount=static_cast<size_t>(std::ceil(sampleRate*std::min(16,cfg.seconds)));previewLeft.resize(previewCount);previewRight.resize(previewCount);
   }
   void spectrum(){
    for(int i=0;i<size;++i){const float window=.5f-.5f*std::cos(juce::MathConstants<float>::twoPi*i/(size-1));const int index=(head+size+i)%size;left[i]=samples[0][index]*window;right[i]=samples[1][index]*window;}
