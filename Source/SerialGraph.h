@@ -12,11 +12,11 @@ using ModuleOrder=std::array<int,6>;
 inline ModuleOrder decodeOrder(int code,bool limiterFirst=false) noexcept {
  std::array<int,5> pool{0,1,2,3,4};ModuleOrder out{};code=std::clamp(code,0,719);int position=code/120;code%=120;int remaining=5;
  for(int i=0;i<6;++i){if(i==position){out[i]=5;continue;}int factorial=1;for(int k=2;k<remaining;++k)factorial*=k;int pick=code/factorial;code%=factorial;out[i]=pool[pick];for(int k=pick;k<remaining-1;++k)pool[k]=pool[k+1];--remaining;}
- if(limiterFirst)for(auto& kind:out)if(kind==3)kind=4;else if(kind==4)kind=3;
+ if(limiterFirst){for(auto& kind:out){if(kind==3)kind=4;else if(kind==4)kind=3;}}
  return out;
 }
 inline int encodeOrder(ModuleOrder order,bool limiterFirst=false) noexcept {
- if(limiterFirst)for(auto& kind:order)if(kind==3)kind=4;else if(kind==4)kind=3;
+ if(limiterFirst){for(auto& kind:order){if(kind==3)kind=4;else if(kind==4)kind=3;}}
  std::array<int,5> pool{0,1,2,3,4};int code=0,remaining=5;
  for(int i=0;i<6;++i){int kind=order[i];if(kind==5){code+=120*i;continue;}int pick=0;while(pick<remaining&&pool[pick]!=kind)++pick;if(pick==remaining)return 0;int factorial=1;for(int k=2;k<remaining;++k)factorial*=k;code+=pick*factorial;for(int k=pick;k<remaining-1;++k)pool[k]=pool[k+1];--remaining;}
  return code;
@@ -71,7 +71,7 @@ class SerialGraph {
  std::array<std::array<float,128>,2> scratch{};std::array<float,128> trace{};
 public:
  void prepare(double rate,bool legacy=false,int code=0,int exciterQuality=0){rate=std::isfinite(rate)&&rate>=8000&&rate<=384000?rate:48000;harmonicExciter.prepare(rate,exciterQuality);analogColor.prepare(rate);bassArchitect.prepare(rate);transientSculptor.prepare(rate);finalTruePeak.prepare(rate);requested=decodeOrder(code,legacy);active=0;progress=1;step=static_cast<float>(1/(rate*.02));for(auto& b:banks){b.order=requested;b.engine.prepare(rate);b.stereo.prepare(rate);b.dynamics.prepare(rate);b.dynamicEq.prepare(rate);b.stabilizer.prepare(rate);b.parallel=requestedParallel;b.present=requestedPresent;b.enabled=requestedEnabled;b.prepareParallel(rate);b.alignPosition=0;for(auto& module:b.alignment)for(auto& channel:module)channel.assign(static_cast<size_t>(b.engine.latency()+1),0);}}
- void reset()noexcept{harmonicExciter.reset();analogColor.reset();bassArchitect.reset();transientSculptor.reset();finalTruePeak.reset();progress=1;for(auto& b:banks){b.engine.reset();b.stereo.reset();b.dynamics.reset();b.dynamicEq.reset();b.stabilizer.reset();b.parallel=requestedParallel;b.present=requestedPresent;b.branchEnergy={};b.compensationSlew.value=b.compensated?1.f:0.f;b.alignPosition=0;for(size_t i=0;i<6;++i){b.trimSlew[i].value=dbGain(b.targetTrimDb[i]);b.mixSlew[i].value=b.targetMix[i];}for(auto& module:b.alignment)for(auto& channel:module)std::fill(channel.begin(),channel.end(),0);}}
+ void reset()noexcept{harmonicExciter.reset();analogColor.reset();bassArchitect.reset();transientSculptor.reset();finalTruePeak.reset();progress=1;active=0;for(auto& b:banks){b.order=requested;b.enabled=requestedEnabled;b.engine.reset();b.stereo.reset();b.dynamics.reset();b.dynamicEq.reset();b.stabilizer.reset();b.parallel=requestedParallel;b.present=requestedPresent;b.branchEnergy={};b.compensationSlew.value=b.compensated?1.f:0.f;b.alignPosition=0;for(size_t i=0;i<6;++i){b.trimSlew[i].value=dbGain(b.targetTrimDb[i]);b.mixSlew[i].value=b.targetMix[i];}for(auto& module:b.alignment)for(auto& channel:module)std::fill(channel.begin(),channel.end(),0);}}
  int latency()const noexcept{return banks[active].engine.latency()+FinalTruePeak::latencySamples+harmonicExciter.preparedLatency();}
  void parameters(float hz,float db,float q,float ceiling,bool eq,bool lim)noexcept{for(auto& b:banks)b.engine.parameters(hz,db,q,ceiling,eq,lim);}
  void limiterParameters(float drive,float release)noexcept{for(auto& b:banks)b.engine.limiterParameters(drive,release);}
