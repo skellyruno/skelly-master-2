@@ -3,7 +3,35 @@
 #include <memory>
 extern juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 #include "GuiSmoke.h"
-int main(int argc,char**){
+// Offscreen native editor qualification; no X11 desktop peer required.
+static juce::Component* findCurrent(juce::Component& root, const juce::String& id) {
+ if(root.getComponentID()==id)return &root;
+ for(auto* child:root.getChildren())if(auto* found=findCurrent(*child,id))return found;
+ return nullptr;
+}
+static bool offscreenEditorSmoke(juce::AudioProcessor& processor) {
+ std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+ if(!editor)return false;
+ editor->setVisible(true);
+ const char* header[]={"preset","undo","redo","header-audition","header-learn","chain-routing","module-menu"};
+ const char* nav[]={"view-eq","view-dynamic-eq","view-dynamics","view-stereo","view-stabilizer","view-limiter","view-inspector","view-brain"};
+ for(int width:{1000,1040,1119,1120,1200,1600,2000}) {
+  editor->setSize(width,800);int previousRight=0;
+  for(auto id:header){auto* c=findCurrent(*editor,id);if(!c||!c->isVisible()||c->getX()<previousRight||c->getY()!=8||c->getBottom()>43||c->getRight()>width-52){std::cerr<<"Header bounds: "<<id<<'\n';return false;}previousRight=c->getRight();}
+  if(previousRight+9>width-52-74)return false;
+  int margin=14,navW=(width-2*margin-6*7)/8,index=0;
+  for(auto id:nav){auto* c=findCurrent(*editor,id);if(!c||c->getBounds()!=juce::Rectangle<int>(margin+index*(navW+6),50,navW,34))return false;++index;}
+ }
+ editor->setSize(1200,800);
+ auto capture=[&](const char* label){auto img=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);if(!img.isValid()||img.getWidth()!=editor->getWidth()||img.getHeight()!=editor->getHeight())return false;auto dir=juce::File::getCurrentWorkingDirectory().getChildFile("offscreen-captures");if(!dir.createDirectory())return false;auto f=dir.getChildFile(juce::String(label)+".png");if(f.existsAsFile()&&!f.deleteFile())return false;juce::FileOutputStream out(f);return out.openedOk()&&juce::PNGImageFormat{}.writeImageToStream(img,out);};
+ for(auto id:nav){auto* b=dynamic_cast<juce::Button*>(findCurrent(*editor,id));if(!b||!b->onClick)return false;b->onClick();if(!capture(id))return false;}
+ auto* eq=dynamic_cast<juce::Button*>(findCurrent(*editor,"view-eq"));if(!eq||!eq->onClick)return false;eq->onClick();
+ for(auto size:{juce::Point<int>(1000,700),juce::Point<int>(1600,1000)}){editor->setSize(size.x,size.y);if(!capture(size.x==1000?"compact":"large"))return false;}
+ editor.reset();
+ std::cout<<"PASS: offscreen native editor, seven header widths, eight workspaces, compact/expanded capture, clean editor destruction\n";
+ return true;
+}
+int main(int argc,char** argv){
  std::unique_ptr<juce::ScopedJuceInitialiser_GUI> gui;if(argc>1)gui=std::make_unique<juce::ScopedJuceInitialiser_GUI>();
  std::unique_ptr<juce::AudioProcessor> a(createPluginFilter()),b(createPluginFilter());
  auto* gain=a->getParameters()[1];gain->setValueNotifyingHost(.72f);
@@ -30,6 +58,7 @@ int main(int argc,char**){
  bypassed->reset();dry.clear();dry.setSample(0,0,.1f);dry.setSample(1,0,.1f);bypassed->processBlockBypassed(dry,midi);
  if(std::abs(dry.getSample(0,368)-.1f)>1e-6f||dry.getSample(0,0)!=0){std::cerr<<"bypass reset lost latency";return 1;}
  bypassed->releaseResources();
- if(argc>1){GuiSmoke smoke(*a);juce::MessageManager::getInstance()->runDispatchLoop();if(!smoke.passed())return 1;std::cout<<"Passed: custom EQ controls, node drag, Q wheel, host gestures, response rendering, Master Brain analysis/approval/Undo, reopen and resize at three sizes\n";}
+ if(argc>1&&juce::String(argv[1])=="--offscreen-ui"){if(!offscreenEditorSmoke(*a))return 1;}
+ else if(argc>1){GuiSmoke smoke(*a);juce::MessageManager::getInstance()->runDispatchLoop();if(!smoke.passed())return 1;std::cout<<"Passed: custom EQ controls, node drag, Q wheel, host gestures, response rendering, Master Brain analysis/approval/Undo, reopen and resize at three sizes\n";}
  a->releaseResources();b->releaseResources();std::cout<<"Passed: parameter state roundtrip, fixed PDC, automated routing, oversized buffers, host bypass, deterministic render without editor\n";
 }
