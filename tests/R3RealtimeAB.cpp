@@ -1,0 +1,6 @@
+#include "Shared/RealtimeAB.h"
+#include <cstdio>
+#include <cstdlib>
+using namespace masterlab::research;
+void require(bool b,const char*s){if(!b){std::fprintf(stderr,"FAIL %s\n",s);std::abort();}}
+int main(){for(double rate:{44100.,48000.,96000.,192000.}){RealtimeAB m;m.prepare(rate);constexpr int count=127;std::array<float,count>a{},b{},l{},r{};size_t clock=0;auto next=[&]{for(int i=0;i<count;++i){a[i]=b[i]=.1f*std::sin(6.283185307179586*997*clock++/rate);l[i]=r[i]=2*a[i];}};next();auto wet=l;m.process(l.data(),r.data(),a.data(),b.data(),count,0);require(l==wet,"off exact");for(int block=0;block<int(rate*3.5/count);++block){next();m.process(l.data(),r.data(),a.data(),b.data(),count,2);}require(m.ready(),"aligned loudness ready");double err=0;for(int block=0;block<40;++block){next();m.process(l.data(),r.data(),a.data(),b.data(),count,2);for(int i=0;i<count;++i)err=std::max(err,double(std::abs(l[i]-a[i])));}require(err<.0002,"matched master attenuation");for(int block=0;block<int(rate*.05/count)+1;++block){next();m.process(l.data(),r.data(),a.data(),b.data(),count,1);}require(l==a,"original selected");next();wet=l;m.process(l.data(),r.data(),a.data(),b.data(),count,1,true);require(l==wet&&!m.ready(),"offline force wet");std::printf("%.0f Hz matched max absolute error %.8f\n",rate,err);}}

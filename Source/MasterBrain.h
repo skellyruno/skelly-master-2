@@ -1,0 +1,191 @@
+#pragma once
+#include <juce_dsp/juce_dsp.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include "BrainRules.h"
+#include "BrainPreview.h"
+#include "ReferenceProfileIO.h"
+#include "AuditionPair.h"
+#include "LoudnessMeter.h"
+#include "ModularDsp.h"
+#include <mutex>
+namespace masterlab {
+enum class BrainPhase { Idle, Pending, Analysing, Validating, Ready, Failed, Cancelled, Applied };
+struct BrainSnapshot {BrainPhase phase=BrainPhase::Idle;BrainConfig config;BrainFeatures features;BrainProposal proposal;BrainReference reference;bool auditionAvailable=false;double progress=0;std::string message="Play the loudest section, then analyse. No parameters change until Apply.";};
+class MasterBrain final : private juce::Thread {
+ struct Packet {std::array<float,128> left{},right{};std::uint64_t generation=0,firstSample=0;int length=0;};
+ struct Job {
+  std::uint64_t generation=0,count=0,target=0;int order=13,size=8192,head=0,hop=0,fftFrames=0;
+  Split bandLeft,bandRight;std::array<float,3> splitCoefficients{};std::array<double,4> bandLL{},bandRR{},bandLR{};
+  double ll=0,rr=0,lr=0;float peak=0;std::uint64_t clips=0;
+  BrainConfig config;BrainFeatures features;LoudnessMeter loudness;BrainDetailAnalyzer detail;MasterCharacterMeter character;std::vector<float> previewLeft,previewRight;
+  std::unique_ptr<juce::dsp::FFT> fft;
+  std::array<std::array<float,32768>,2> samples{};
+  std::array<float,65536> left{},right{};
+  std::array<double,5> energy{};
+  Job(double rate,BrainConfig cfg,std::uint64_t gen):generation(gen),config(cfg){
+   splitCoefficients={static_cast<float>(1-std::exp(-6.283185307179586*140/rate)),static_cast<float>(1-std::exp(-6.283185307179586*2500/rate)),static_cast<float>(1-std::exp(-6.283185307179586*8000/rate))};
+   features.rate=rate;target=static_cast<std::uint64_t>(std::ceil(rate*cfg.seconds));order=std::clamp(static_cast<int>(std::ceil(std::log2(rate/6))),12,15);size=1<<order;
+   fft=std::make_unique<juce::dsp::FFT>(order);loudness.prepare(rate);detail.prepare(rate,cfg.seconds);if(cfg.captureReference)character.prepare(rate,cfg.seconds);const size_t previewCount=static_cast<size_t>(std::ceil(rate*std::min(16,cfg.seconds)));previewLeft.resize(previewCount);previewRight.resize(previewCount);
+  }
+  void spectrum(){
+   for(int i=0;i<size;++i){const float window=.5f-.5f*std::cos(juce::MathConstants<float>::twoPi*i/(size-1));const int index=(head+size+i)%size;left[i]=samples[0][index]*window;right[i]=samples[1][index]*window;}
+   std::fill(left.begin()+size,left.begin()+size*2,0);std::fill(right.begin()+size,right.begin()+size*2,0);
+   fft->performFrequencyOnlyForwardTransform(left.data());fft->performFrequencyOnlyForwardTransform(right.data());detail.spectrum(left.data(),right.data(),size);
+   constexpr std::array<double,6> edges{20,80,250,2000,6000,20000};const double binWidth=features.rate/size;
+   for(int i=1;i<size/2;++i){double low=(i-.5)*binWidth,high=(i+.5)*binWidth,power=static_cast<double>(left[i])*left[i]+static_cast<double>(right[i])*right[i];
+    for(size_t band=0;band<5;++band){double overlap=std::max(0.,std::min(high,edges[band+1])-std::max(low,edges[band]));if(!config.referenceMatch||count<=previewLeft.size()/2)energy[band]+=power*overlap/binWidth;}
+   }++fftFrames;
+  }
+  void process(const Packet& packet){
+   for(int i=0;i<packet.length&&count<target;++i){float l=packet.left[i],r=packet.right[i];detail.push(l,r);if(config.captureReference)character.push(l,r);if(count<previewLeft.size()){previewLeft[static_cast<size_t>(count)]=l;previewRight[static_cast<size_t>(count)]=r;}
+    const float a=splitCoefficients[0],b=splitCoefficients[1],c=splitCoefficients[2];
+    auto leftBands=bandLeft.tick(l,a,b,c),rightBands=bandRight.tick(r,a,b,c);for(size_t k=0;k<4;++k){bandLL[k]+=static_cast<double>(leftBands[k])*leftBands[k];bandRR[k]+=static_cast<double>(rightBands[k])*rightBands[k];bandLR[k]+=static_cast<double>(leftBands[k])*rightBands[k];}
+    loudness.push(l,r);ll+=static_cast<double>(l)*l;rr+=static_cast<double>(r)*r;lr+=static_cast<double>(l)*r;peak=std::max(peak,std::max(std::abs(l),std::abs(r)));clips+=std::max(std::abs(l),std::abs(r))>1?1:0;
+    samples[0][head]=l;samples[1][head]=r;head=(head+1)%size;++count;++hop;if(count>=static_cast<std::uint64_t>(size)&&hop>=size/2){spectrum();hop=0;}
+   }
+  }
+  BrainFeatures finish(){for(size_t k=0;k<4;++k){features.bandCorrelation[k]=bandLL[k]*bandRR[k]>1e-24?static_cast<float>(std::clamp(bandLR[k]/std::sqrt(bandLL[k]*bandRR[k]),-1.,1.)):0;features.bandWidth[k]=static_cast<float>(std::sqrt(std::max(0.,bandLL[k]+bandRR[k]-2*bandLR[k])/std::max(1e-20,bandLL[k]+bandRR[k]+2*bandLR[k])));}features.detail=detail.finish();if(config.captureReference)features.character=character.finish();features.stereoAnalysed=true;features.seconds=count/features.rate;features.integrated=loudness.read().integrated;features.peak=peak;features.rms=count?static_cast<float>(std::sqrt((ll+rr)/(2*count))):0;features.correlation=ll*rr>1e-24?static_cast<float>(std::clamp(lr/std::sqrt(ll*rr),-1.,1.)):0;features.clips=clips;features.energy=energy;return features;}
+ };
+ struct ImportRequest {juce::File file;int seconds;std::uint64_t generation;};
+ std::optional<ImportRequest> pendingImport;
+ template<class Cancel> static BrainFeatures analyseReferenceFile(const ImportRequest& request,Cancel cancel){
+  BrainFeatures f;juce::AudioFormatManager formats;formats.registerBasicFormats();
+  std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(request.file));
+  if(!reader||reader->numChannels<1||reader->numChannels>2||!std::isfinite(reader->sampleRate)||reader->sampleRate<40000||reader->sampleRate>384000)return f;
+  f.rate=reader->sampleRate;
+  const auto count=std::min<juce::int64>(reader->lengthInSamples,static_cast<juce::int64>(f.rate*std::min(16,request.seconds)));
+  if(count<static_cast<juce::int64>(f.rate*8))return {};
+  // Bounded middle excerpt avoids typical silent intros; never upload or retain decoded audio.
+  const auto start=(reader->lengthInSamples-count)/2;
+  ReferenceTonalMeter tonal;tonal.prepare(f.rate);LoudnessMeter loudness;loudness.prepare(f.rate);MasterCharacterMeter character;character.prepare(f.rate,count/f.rate);
+  juce::AudioBuffer<float> audio(2,4096);double ll=0,rr=0,lr=0;
+  for(juce::int64 offset=0;offset<count;){
+   if(cancel())return {};
+   const int n=static_cast<int>(std::min<juce::int64>(4096,count-offset));audio.clear();
+   if(!reader->read(&audio,0,n,start+offset,true,reader->numChannels==2))return {};
+   for(int i=0;i<n;++i){const float l=audio.getSample(0,i),r=reader->numChannels==1?l:audio.getSample(1,i);if(!std::isfinite(l)||!std::isfinite(r))return {};
+    tonal.push(l,r);loudness.push(l,r);character.push(l,r);ll+=static_cast<double>(l)*l;rr+=static_cast<double>(r)*r;lr+=static_cast<double>(l)*r;f.peak=std::max(f.peak,std::max(std::abs(l),std::abs(r)));}
+   offset+=n;
+  }
+  f.character=character.finish();f.seconds=count/f.rate;f.integrated=loudness.read().integrated;f.energy=tonal.power();f.rms=static_cast<float>(std::sqrt((ll+rr)/(2*count)));f.correlation=ll*rr>1e-24?static_cast<float>(std::clamp(lr/std::sqrt(ll*rr),-1.,1.)):0;return f;
+ }
+ juce::AbstractFifo fifo;std::vector<Packet> packets;
+ std::mutex mutex;std::unique_ptr<Job> job;BrainSnapshot snapshot;BrainReference reference;std::shared_ptr<const AuditionPair> auditionPair;
+ std::atomic<std::uint64_t> active{0},dropped{0},cancelled{0},nextGeneration{0},targetSamples{0};
+ std::uint64_t audioGeneration=0,audioCount=0;double rate=48000;const int capacity;
+ void fail(const std::string& message){snapshot.phase=BrainPhase::Failed;snapshot.message=message;snapshot.proposal={};if(job){auto expected=job->generation;active.compare_exchange_strong(expected,0);}}
+ void run()override{
+  while(!threadShouldExit()){
+   std::unique_ptr<Job> verification;std::optional<ImportRequest> importing;
+   {
+    std::scoped_lock lock(mutex);
+    if(job&&cancelled.load()==job->generation&&(snapshot.phase==BrainPhase::Pending||snapshot.phase==BrainPhase::Analysing)){snapshot.phase=BrainPhase::Cancelled;snapshot.message="Analysis cancelled. No parameters changed.";auto expected=job->generation;active.compare_exchange_strong(expected,0);}
+    if(job&&dropped.load()==job->generation&&snapshot.phase==BrainPhase::Analysing)fail("Analysis queue overflow. Retry during realtime playback; no partial result is used.");
+    int start,n,start2,n2;fifo.prepareToRead(fifo.getNumReady(),start,n,start2,n2);
+    auto consume=[&](int first,int length){for(int i=0;i<length;++i){const auto& packet=packets[static_cast<size_t>(first+i)];
+     if(!job||snapshot.phase!=BrainPhase::Analysing||packet.generation!=job->generation)continue;
+     if(packet.firstSample!=job->count){fail("Audio continuity was lost. Reanalyse the fragment.");continue;}
+     job->process(packet);snapshot.progress=static_cast<double>(job->count)/job->target;
+     if(job->count==job->target){snapshot.features=job->finish();
+      if(snapshot.config.captureReference){auto measured=makeBrainReference(snapshot.features);snapshot.proposal={};snapshot.phase=BrainPhase::Ready;
+       if(measured.valid){reference=measured;snapshot.message="Reference captured. Switch to your unmastered mix, select MATCH REF and press LEARN. No parameters changed.";}
+       else {snapshot.phase=BrainPhase::Failed;snapshot.message="Reference capture rejected: need audible full-band material at 40 kHz or higher. Previous reference preserved.";}
+      }else{snapshot.proposal=proposeMastering(snapshot.features,snapshot.config);snapshot.phase=snapshot.proposal.valid?BrainPhase::Validating:BrainPhase::Ready;snapshot.message=snapshot.proposal.valid?"Verifying the proposal through the actual DSP chain.":"No qualified proposal. Review the warnings; Apply is disabled.";}}
+    }};consume(start,n);consume(start2,n2);fifo.finishedRead(n+n2);
+    if(job&&snapshot.phase==BrainPhase::Pending){snapshot.phase=BrainPhase::Analysing;snapshot.message="Listening to input before processing. Play audio in the DAW.";active.store(job->generation);}
+    if(pendingImport){importing=std::move(pendingImport);pendingImport.reset();}
+    if(job&&snapshot.phase==BrainPhase::Validating)verification=std::move(job);
+   }
+   if(importing){
+    const auto generation=importing->generation;
+    auto abort=[&]{return threadShouldExit()||nextGeneration.load()!=generation||cancelled.load()==generation;};
+    BrainFeatures measured;BrainReference profile;
+    try{if(!abort()){measured=analyseReferenceFile(*importing,abort);profile=makeBrainReference(measured);}}catch(const std::exception&){}
+    std::scoped_lock lock(mutex);
+    if(cancelled.load()==generation&&nextGeneration.load()==generation&&snapshot.phase==BrainPhase::Validating){snapshot.phase=BrainPhase::Cancelled;snapshot.message="Reference import cancelled. Previous reference preserved.";}
+    if(!abort()&&snapshot.phase==BrainPhase::Validating){snapshot.proposal={};snapshot.features=measured;snapshot.progress=1;
+     if(profile.valid){reference=profile;snapshot.phase=BrainPhase::Ready;snapshot.message="File reference captured from a bounded middle excerpt. Switch to the mix, enable MATCH REF and Learn. No parameters changed.";}
+     else{snapshot.phase=BrainPhase::Failed;snapshot.message="Reference file rejected: require readable mono/stereo WAV or FLAC, 40 kHz or higher and at least 8 seconds of audible audio. Previous reference preserved.";}
+    }
+   }
+   if(verification){
+    auto proposal=proposeMastering(verification->features,verification->config);
+    const auto generation=verification->generation;
+    auto abort=[&]{return threadShouldExit()||nextGeneration.load()!=generation||cancelled.load()==generation;};
+    std::shared_ptr<AuditionPair> renderedAudition;
+    try{verifyBrainProposal(proposal,verification->features,verification->config,verification->previewLeft,verification->previewRight,abort);
+      if(proposal.valid&&proposal.previewVerified&&!abort()){
+       auto candidate=verification->config.baseline;for(const auto& change:proposal.changes)for(size_t k=0;k<parameterCount;++k)if(parameterId(k)==change.first)candidate[k]=change.second;
+       auto pair=buildAuditionPair(verification->previewLeft,verification->previewRight,verification->features.rate,verification->config.baseline,candidate,abort);if(pair.valid)renderedAudition=std::make_shared<AuditionPair>(std::move(pair));
+      }}
+    catch(const std::exception&){proposal.valid=false;proposal.previewVerified=false;proposal.warnings.push_back("DSP verification failed. No parameters changed; Apply disabled.");}
+    std::scoped_lock lock(mutex);
+    if(cancelled.load()==generation&&nextGeneration.load()==generation&&snapshot.phase==BrainPhase::Validating){snapshot.phase=BrainPhase::Cancelled;snapshot.proposal={};snapshot.message="Verification cancelled. No parameters changed.";}
+    if(!abort()&&snapshot.phase==BrainPhase::Validating){snapshot.proposal=std::move(proposal);auditionPair=std::move(renderedAudition);snapshot.phase=BrainPhase::Ready;snapshot.message=snapshot.proposal.previewVerified?"DSP verification complete. Review measured results before Apply.":"Analysis complete. Review before Apply.";job=std::move(verification);}
+   }
+   wait(10);
+  }
+ }
+public:
+ explicit MasterBrain(int packetCapacity=1024):Thread("MasterLab analysis"),fifo(std::max(2,packetCapacity)),capacity(std::max(2,packetCapacity)){}
+ ~MasterBrain()override{active.store(0);stopThread(3000);}
+ void prepare(double sampleRate){
+  active.store(0);nextGeneration.fetch_add(1);{
+   std::scoped_lock lock(mutex);rate=std::isfinite(sampleRate)&&sampleRate>=8000&&sampleRate<=384000?sampleRate:48000;
+   packets.resize(static_cast<size_t>(capacity));fifo.reset();job.reset();auditionPair.reset();pendingImport.reset();snapshot.phase=BrainPhase::Idle;snapshot.progress=0;snapshot.proposal={};snapshot.message="Play the loudest section, then analyse. No parameters change until Apply.";audioGeneration=audioCount=0;
+  }if(!isThreadRunning())startThread();
+ }
+ void startUI(BrainConfig config){
+  std::scoped_lock lock(mutex);active.store(0);const auto gen=nextGeneration.fetch_add(1)+1;config=cleanBrainConfig(config);if(config.referenceMatch)config.reference=reference;
+  auditionPair.reset();pendingImport.reset();job=std::make_unique<Job>(rate,config,gen);snapshot={};snapshot.phase=BrainPhase::Pending;snapshot.config=config;snapshot.message="Waiting for the analysis worker and DAW audio.";targetSamples.store(job->target);
+ }
+ bool loadReferenceProfileUI(const juce::File& file){
+  if(!file.hasFileExtension("skmp")||!file.existsAsFile()||file.getSize()>4096)return false;
+  auto r=decodeReferenceProfile(file.loadFileAsString().toStdString());if(!r.valid)return false;
+  std::scoped_lock lock(mutex);if(snapshot.phase==BrainPhase::Pending||snapshot.phase==BrainPhase::Analysing||snapshot.phase==BrainPhase::Validating)return false;
+  active.store(0);nextGeneration.fetch_add(1);job.reset();auditionPair.reset();pendingImport.reset();reference=r;snapshot={};snapshot.config.captureReference=true;snapshot.phase=BrainPhase::Ready;snapshot.progress=1;snapshot.message="Local reference profile loaded. No audio or host parameters changed.";return true;
+ }
+ bool saveReferenceProfileUI(const juce::File& file){
+  std::string encoded;{std::scoped_lock lock(mutex);encoded=encodeReferenceProfile(reference);}return file.hasFileExtension("skmp")&&!encoded.empty()&&file.replaceWithText(juce::String(encoded));
+ }
+ bool importReferenceUI(const juce::File& file,int seconds){
+  std::scoped_lock lock(mutex);if(snapshot.phase==BrainPhase::Pending||snapshot.phase==BrainPhase::Analysing||snapshot.phase==BrainPhase::Validating)return false;
+  if(!file.hasFileExtension("wav;flac")||!file.existsAsFile())return false;
+  active.store(0);const auto gen=nextGeneration.fetch_add(1)+1;job.reset();auditionPair.reset();pendingImport=ImportRequest{file,std::clamp(seconds,8,16),gen};
+  snapshot={};snapshot.config.captureReference=true;snapshot.phase=BrainPhase::Validating;snapshot.message="Reading a local reference excerpt. Cancel at any time; no host settings change.";return true;
+ }
+ void cancelRT()noexcept {active.store(0);cancelled.store(nextGeneration.load());}
+ void cancelUI(){cancelRT();std::scoped_lock lock(mutex);active.store(0);pendingImport.reset();auditionPair.reset();snapshot.phase=BrainPhase::Cancelled;snapshot.proposal={};snapshot.message="Analysis cancelled. No parameters changed.";}
+ void reviseUI(BrainConfig config){
+  std::scoped_lock lock(mutex);if(snapshot.phase==BrainPhase::Pending||snapshot.phase==BrainPhase::Analysing||snapshot.phase==BrainPhase::Validating)return;
+  config=cleanBrainConfig(config);config.dynamicsMode=snapshot.config.dynamicsMode;config.existingEq=snapshot.config.existingEq;config.existingEqEnabled=snapshot.config.existingEqEnabled;config.hasBaseline=snapshot.config.hasBaseline;config.baseline=snapshot.config.baseline;
+  auditionPair.reset();const bool durationChanged=config.seconds!=snapshot.config.seconds||config.referenceMatch!=snapshot.config.referenceMatch||config.referenceCharacter!=snapshot.config.referenceCharacter||snapshot.config.captureReference;snapshot.config=config;
+  if(job&&snapshot.phase==BrainPhase::Ready&&!durationChanged){job->config=config;snapshot.proposal={};snapshot.phase=BrainPhase::Validating;snapshot.message="Rechecking the captured fragment through DSP.";}
+  else {snapshot.phase=BrainPhase::Idle;snapshot.progress=0;snapshot.proposal={};snapshot.message="Settings changed. Analyse a new fragment.";}
+ }
+ bool exportAuditionUI(const juce::File& file){
+  std::shared_ptr<const AuditionPair> pair;{std::scoped_lock lock(mutex);if(snapshot.phase!=BrainPhase::Ready||!snapshot.proposal.valid||!snapshot.proposal.previewVerified||!auditionPair)return false;pair=auditionPair;}
+  if(!file.hasFileExtension("wav")||file.exists())return false;
+  auto fileStream=file.createOutputStream();if(!fileStream||!fileStream->openedOk())return false;std::unique_ptr<juce::OutputStream> stream=std::move(fileStream);juce::WavAudioFormat wav;
+  auto writer=wav.createWriterFor(stream,juce::AudioFormatWriterOptions{}.withSampleRate(pair->rate).withNumChannels(2).withBitsPerSample(24));if(!writer){stream.reset();file.deleteFile();return false;}
+  const int n=static_cast<int>(pair->a[0].size()),gap=static_cast<int>(pair->rate*.25);juce::AudioBuffer<float> audio(2,std::max(n,gap));
+  for(int c=0;c<2;++c)audio.copyFrom(c,0,pair->a[c].data(),n);bool ok=writer->writeFromAudioSampleBuffer(audio,0,n);audio.clear();ok=ok&&writer->writeFromAudioSampleBuffer(audio,0,gap);for(int c=0;c<2;++c)audio.copyFrom(c,0,pair->b[c].data(),n);ok=ok&&writer->writeFromAudioSampleBuffer(audio,0,n);writer.reset();if(!ok)file.deleteFile();return ok;
+ }
+ BrainSnapshot readUI(){std::scoped_lock lock(mutex);auto copy=snapshot;copy.reference=reference;copy.auditionAvailable=auditionPair&&auditionPair->valid&&copy.phase==BrainPhase::Ready&&copy.proposal.previewVerified;return copy;}
+ BrainPhase phaseUI(){std::scoped_lock lock(mutex);return snapshot.phase;}
+ std::optional<BrainPhase> headerPhaseUI(){std::unique_lock<std::mutex> lock(mutex,std::try_to_lock);if(!lock.owns_lock())return std::nullopt;return snapshot.phase==BrainPhase::Ready&&!snapshot.proposal.previewVerified?BrainPhase::Idle:snapshot.phase;}
+ void markAppliedUI(){std::scoped_lock lock(mutex);auditionPair.reset();snapshot.phase=BrainPhase::Applied;snapshot.message="Applied as one Undo transaction. Measure and audition the full processed song.";}
+ // Single audio producer. No locks, wake-up signals, allocation or FFT here.
+ void capture(const float* left,const float* right,int length)noexcept {
+  const auto gen=active.load();if(gen==0)return;if(audioGeneration!=gen){audioGeneration=gen;audioCount=0;}
+  const auto target=targetSamples.load();
+  for(int offset=0;offset<length&&audioCount<target;){
+   int first,n,first2,n2;fifo.prepareToWrite(1,first,n,first2,n2);
+   if(n+n2==0){dropped.store(gen);auto expected=gen;active.compare_exchange_strong(expected,0);return;}
+   auto& packet=packets[static_cast<size_t>(n?first:first2)];packet.generation=gen;packet.firstSample=audioCount;packet.length=static_cast<int>(std::min<std::uint64_t>(std::min(128,length-offset),target-audioCount));
+   for(int i=0;i<packet.length;++i){packet.left[i]=clean(left[offset+i]);packet.right[i]=clean(right[offset+i]);}audioCount+=packet.length;offset+=packet.length;fifo.finishedWrite(n+n2);
+  }
+  if(audioCount>=target){auto expected=gen;active.compare_exchange_strong(expected,0);}
+ }
+};
+}
