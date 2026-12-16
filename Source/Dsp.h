@@ -27,6 +27,7 @@ struct Biquad {
    case FilterType::Notch:b0=1;b1=-2*c;b2=1;break;
    case FilterType::LowShelf:{const double t=2*std::sqrt(A)*alpha;a0=(A+1)+(A-1)*c+t;b0=A*((A+1)-(A-1)*c+t);b1=2*A*((A-1)-(A+1)*c);b2=A*((A+1)-(A-1)*c-t);a1=-2*((A-1)+(A+1)*c);a2=(A+1)+(A-1)*c-t;break;}
    case FilterType::HighShelf:{const double t=2*std::sqrt(A)*alpha;a0=(A+1)-(A-1)*c+t;b0=A*((A+1)+(A-1)*c+t);b1=-2*A*((A-1)+(A+1)*c);b2=A*((A+1)+(A-1)*c-t);a1=2*((A-1)-(A+1)*c);a2=(A+1)-(A-1)*c-t;break;}
+   case FilterType::Bell:
    default:peak(sr,hz,db,q);return;
   }
   b0/=a0;b1/=a0;b2/=a0;a1/=a0;a2/=a0;

@@ -8,9 +8,9 @@ class Aligned2x {
  std::array<double,65> kernel_{};
  skellcore_candidate::MirroredHistory<float,65,1> up_,down_;
 public:
- Aligned2x()noexcept{constexpr double pi=3.14159265358979323846;double sum=0;for(int n=0;n<65;++n){int k=n-32;double v=(k==0?.46:std::sin(2*pi*.23*k)/(pi*k))*(.42-.5*std::cos(2*pi*n/64)+.08*std::cos(4*pi*n/64));kernel_[n]=v;sum+=v;}for(auto& c:kernel_)c/=sum;}
+ Aligned2x()noexcept{constexpr double pi=3.14159265358979323846;double sum=0;for(int n=0;n<65;++n){int k=n-32;double v=(k==0?.46:std::sin(2*pi*.23*k)/(pi*k))*(.42-.5*std::cos(2*pi*n/64)+.08*std::cos(4*pi*n/64));kernel_[static_cast<size_t>(n)]=v;sum+=v;}for(auto& c:kernel_)c/=sum;}
  void reset()noexcept{up_.reset();down_.reset();}
- template<class Shape>float tick(float x,Shape&& shape)noexcept{float output=0;for(int sub=0;sub<2;++sub){up_.push({sub==0?2*x:0.f});float y=shape(static_cast<float>(up_.dotZeroStuffed2x(0,kernel_,sub)));down_.push({std::isfinite(y)?std::clamp(y,-32.f,32.f):0.f});if(sub==0)output=static_cast<float>(down_.dot(0,kernel_));}return output;}
+ template<class Shape>float tick(float x,Shape&& shape)noexcept{float output=0;for(int sub=0;sub<2;++sub){up_.push({sub==0?2*x:0.f});float y=shape(static_cast<float>(up_.dotZeroStuffed2x(0,kernel_,static_cast<unsigned>(sub))));down_.push({std::isfinite(y)?std::clamp(y,-32.f,32.f):0.f});if(sub==0)output=static_cast<float>(down_.dot(0,kernel_));}return output;}
 };
 // Prepared, fixed quality per instance. Not attached to a host parameter or shipping graph.
 class FixedQualityShaper {

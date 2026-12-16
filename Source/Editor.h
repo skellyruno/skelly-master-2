@@ -315,10 +315,11 @@ class Editor final : public juce::AudioProcessorEditor,
             + static_cast<int>(snapshot.config.useLimiter) + static_cast<int>(snapshot.config.useStereo)
             + static_cast<int>(snapshot.config.useDynamics) + static_cast<int>(snapshot.config.useDynamicEq)) + " allowed");
         const bool refMode=brainRefMatch.getToggleState();
+        const bool audioUnavailable=!processor.audioPrepared.load();
         const bool qualityPending=processor.qualityChanging.load()||processor.requestedExciterQuality.load()!=processor.activeExciterQuality.load();
-        brainAnalyse.setButtonText(active ? "CANCEL" : qualityPending?"QUALITY PENDING":refMode?"LEARN / MATCH":"LEARN MIX");
-        brainAnalyse.setEnabled(active||!qualityPending);
-        brainRefCapture.setEnabled(!active&&!qualityPending);brainRefFile.setEnabled(!active);brainSaveProfile.setVisible(showingBrain);brainSaveProfile.setEnabled(!active&&masterlab::validMasterCharacter(snapshot.reference.character));brainRefMatch.setEnabled(!active&&snapshot.reference.valid);
+        brainAnalyse.setButtonText(active ? "CANCEL" : audioUnavailable?"AUDIO STOPPED":qualityPending?"QUALITY PENDING":refMode?"LEARN / MATCH":"LEARN MIX");
+        brainAnalyse.setEnabled(active||(!audioUnavailable&&!qualityPending));
+        brainRefCapture.setEnabled(!active&&!audioUnavailable&&!qualityPending);brainRefFile.setEnabled(!active);brainSaveProfile.setVisible(showingBrain);brainSaveProfile.setEnabled(!active&&masterlab::validMasterCharacter(snapshot.reference.character));brainRefMatch.setEnabled(!active&&snapshot.reference.valid);
         brainRefMatch.setButtonText(refMode?"MATCH: ON":"MATCH REF");
         if(!masterlab::validMasterCharacter(snapshot.reference.character))brainCharacter.setToggleState(false,juce::dontSendNotification);brainCharacter.setVisible(showingBrain&&refMode);brainCharacter.setEnabled(!active&&masterlab::validMasterCharacter(snapshot.reference.character));brainCharacter.setButtonText(brainCharacter.getToggleState()?"EQ + CHARACTER":"EQ ONLY");
         brainTarget.setVisible(showingBrain&&!refMode);brainLabels[2].setText(refMode?"Match scope":"Target loudness",juce::dontSendNotification);

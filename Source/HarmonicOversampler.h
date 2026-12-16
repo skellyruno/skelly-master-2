@@ -28,7 +28,7 @@ class HarmonicOversampler2x {
    for(int n=0;n<taps;++n){const int i=n-(taps-1)/2;
     const double ideal=i==0?2*cutoff:std::sin(2*pi_*cutoff*i)/(pi_*i);
     const double window=.42-.5*std::cos(2*pi_*n/(taps-1))+.08*std::cos(4*pi_*n/(taps-1));
-    kernel_[n]=ideal*window;sum+=kernel_[n];}
+    kernel_[static_cast<size_t>(n)]=ideal*window;sum+=kernel_[static_cast<size_t>(n)];}
    for(auto& c:kernel_)c/=sum;
    reset();
   }
@@ -38,7 +38,7 @@ class HarmonicOversampler2x {
    for(int sub=0;sub<2;++sub){
     up_.push({sub==0?2.f*input:0.f});
     // Inserted zero samples are known structurally; preserve order of nonzero taps.
-    const float interpolated=static_cast<float>(up_.dotZeroStuffed2x(0,kernel_,sub));
+    const float interpolated=static_cast<float>(up_.dotZeroStuffed2x(0,kernel_,static_cast<unsigned>(sub)));
     const float shaped=shape(interpolated);
     down_.push({std::isfinite(shaped)?std::clamp(shaped,-32.f,32.f):0.f});
     if(sub==1)output=filter(down_);

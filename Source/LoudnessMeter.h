@@ -36,23 +36,23 @@ class LoudnessMeter {
   blocks[index]={currentEnergy,currentSamples};mEnergy+=currentEnergy;mSamples+=currentSamples;sEnergy+=currentEnergy;sSamples+=currentSamples;
   ++number;
   if(number>=4){
-   const double energy=std::max(0.,mEnergy)/mSamples;reading.momentary=lufs(energy);
+   const double energy=std::max(0.,mEnergy)/static_cast<double>(mSamples);reading.momentary=lufs(energy);
    if(reading.momentary>-70){
     const int indexBin=std::clamp(static_cast<int>(std::floor((reading.momentary+70)*100)),0,19999);
-    for(size_t index=static_cast<size_t>(indexBin)+1;index<histogram.size();index+=index&(~index+1)){auto& bin=histogram[index];if(bin.generation!=generation)bin={0,0,generation};bin.energy+=energy;++bin.count;}absoluteEnergy+=energy;++absoluteCount;
+    for(size_t binIndex=static_cast<size_t>(indexBin)+1;binIndex<histogram.size();binIndex+=binIndex&(~binIndex+1)){auto& bin=histogram[binIndex];if(bin.generation!=generation)bin={0,0,generation};bin.energy+=energy;++bin.count;}absoluteEnergy+=energy;++absoluteCount;
    }
    if(absoluteCount){
-    const double gate=std::max(std::pow(10.,(-70+.691)/10),absoluteEnergy/absoluteCount*.1);
+    const double gate=std::max(std::pow(10.,(-70+.691)/10),absoluteEnergy/static_cast<double>(absoluteCount)*.1);
     const int first=std::clamp(static_cast<int>(std::floor((lufs(gate)+70)*100)),0,19999);
     const auto below=prefix(static_cast<size_t>(first)),through=prefix(static_cast<size_t>(first)+1);
     double sum=absoluteEnergy-through.energy;std::uint64_t count=absoluteCount-through.count;
     const auto boundaryCount=through.count-below.count;const double boundaryEnergy=through.energy-below.energy;
-    if(boundaryCount&&boundaryEnergy/boundaryCount>gate){sum+=boundaryEnergy;count+=boundaryCount;}
-    reading.integrated=count?lufs(sum/count):-120.f;
+    if(boundaryCount&&boundaryEnergy/static_cast<double>(boundaryCount)>gate){sum+=boundaryEnergy;count+=boundaryCount;}
+    reading.integrated=count?lufs(sum/static_cast<double>(count)):-120.f;
    }
   }
-  if(number>=30)reading.shortTerm=lufs(std::max(0.,sEnergy)/sSamples);
-  currentEnergy=0;currentSamples=0;next=static_cast<std::uint64_t>(std::ceil((number+1)*rate*.1));
+  if(number>=30)reading.shortTerm=lufs(std::max(0.,sEnergy)/static_cast<double>(sSamples));
+  currentEnergy=0;currentSamples=0;next=static_cast<std::uint64_t>(std::ceil(static_cast<double>(number+1)*rate*.1));
  }
 public:
  void prepare(double sampleRate){rate=std::isfinite(sampleRate)&&sampleRate>=8000&&sampleRate<=384000?sampleRate:48000;histogram.assign(20001,Bin{});configure();reset();}

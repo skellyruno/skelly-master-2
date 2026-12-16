@@ -44,6 +44,36 @@ static bool liveQualityTest(){
  if(p->activeExciterQuality.load()!=0||p->getLatencySamples()!=368)return false;
  p->releaseResources();std::cout<<"PASS: native prepared mode transitions, constant PDC, stale proposal epoch, legacy deferral\n";return true;
 }
+static bool lifecycleQualification(){
+ std::array<std::unique_ptr<Processor>,4> p;
+ for(auto& instance:p)instance=std::make_unique<Processor>();
+ juce::MidiBuffer midi;
+ juce::AudioBuffer<float> audio(2,257);
+ auto silentWhenStopped=[&](Processor& instance){
+  for(bool bypass:{false,true}){audio.setSize(2,257);for(int c=0;c<2;++c)for(int i=0;i<257;++i)audio.setSample(c,i,.25f);
+   if(bypass)instance.processBlockBypassed(audio,midi);else instance.processBlock(audio,midi);
+   if(audio.getMagnitude(0,257)!=0.f)return false;
+  }return instance.brainStaleUI();
+ };
+ for(auto& instance:p)if(!silentWhenStopped(*instance))return false;
+ size_t frames=0;
+ for(double rate:{44100.,48000.,96000.,192000.}){
+  for(size_t j=0;j<p.size();++j){auto& instance=*p[j];const int q=j<2?0:8;
+   if(!instance.requestExciterQuality(q))return false;instance.setRateAndBufferSizeDetails(rate,64);instance.prepareToPlay(rate,64);
+   instance.brainBaselineEpoch=instance.qualityEpoch.load();instance.brainBaselineQuality=q;instance.brainBaseline.clear();for(auto* v:instance.parameters)instance.brainBaseline.push_back(v->load());
+   if(instance.brainStaleUI()||instance.getLatencySamples()!=static_cast<int>(std::ceil(rate*.005))+masterlab::FinalTruePeak::latencySamples+(q?56:0))return false;
+  }
+  std::array<juce::AudioBuffer<float>,4> blocks;
+  for(int n:{0,1,64,257,4097,128,32,257}){
+   for(size_t j=0;j<p.size();++j){auto& b=blocks[j];b.setSize(2,n);for(int i=0;i<n;++i){const float v=.17f*std::sin(static_cast<float>(frames+static_cast<size_t>(i))*.071f);b.setSample(0,i,v);b.setSample(1,i,-v);}
+    p[j]->processBlock(b,midi);
+    for(int c=0;c<2;++c)for(int i=0;i<n;++i)if(!std::isfinite(b.getSample(c,i))||(j%2!=0&&b.getSample(c,i)!=blocks[j-1].getSample(c,i)))return false;
+   }frames+=static_cast<size_t>(n);
+  }
+  for(auto& instance:p){const int q=instance->requestedExciterQuality.load();instance->releaseResources();instance->releaseResources();if(!silentWhenStopped(*instance)||instance->requestedExciterQuality.load()!=q)return false;}
+ }
+ std::cout<<"PASS: 4 native instances, 4 sample rates, repeated prepare/release, stopped silence and proposal invalidation; "<<frames*4<<" frames\n";return true;
+}
 // Offscreen native editor qualification; no X11 desktop peer required.
 static juce::Component* findCurrent(juce::Component& root, const juce::String& id) {
  if(root.getComponentID()==id)return &root;
@@ -85,6 +115,7 @@ int main(int argc,char** argv){
  std::unique_ptr<juce::ScopedJuceInitialiser_GUI> gui;if(argc>1)gui=std::make_unique<juce::ScopedJuceInitialiser_GUI>();
  if(!preparedQualityTest()){std::cerr<<"Prepared quality test failed\n";return 1;}
  if(!liveQualityTest()){std::cerr<<"Live quality test failed\n";return 1;}
+ if(!lifecycleQualification()){std::cerr<<"Lifecycle qualification failed\n";return 1;}
  std::unique_ptr<juce::AudioProcessor> a(createPluginFilter()),b(createPluginFilter());
  auto* gain=a->getParameters()[1];gain->setValueNotifyingHost(.72f);
  juce::MemoryBlock state;a->getStateInformation(state);b->setStateInformation(state.getData(),static_cast<int>(state.getSize()));

@@ -20,7 +20,7 @@ public:
  // Prepared-to-prepared transitions retain PDC. Legacy changes still require prepare.
  std::atomic<int> requestedExciterQuality{0},activeExciterQuality{0};
  std::atomic<unsigned> qualityEpoch{0};
- std::atomic<bool> qualityChanging{false};
+ std::atomic<bool> qualityChanging{false}, audioPrepared{false};
  unsigned brainBaselineEpoch=0;
  int brainBaselineQuality=0;
  bool requestExciterQuality(int q) noexcept {if(q!=0&&q!=1&&q!=2&&q!=4&&q!=8)return false;requestedExciterQuality.store(q);return true;}
@@ -126,12 +126,13 @@ public:
  bool acceptsMidi()const override{return false;}bool producesMidi()const override{return false;}double getTailLengthSeconds()const override{return .1;}
  int getNumPrograms()override{return 1;}int getCurrentProgram()override{return 0;}void setCurrentProgram(int)override{}const juce::String getProgramName(int)override{return "Default";}void changeProgramName(int,const juce::String&)override{}
  bool isBusesLayoutSupported(const BusesLayout& l)const override{return l.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();}
- void prepareToPlay(double sr,int)override{masterlab::configureGraph(engine,[&](size_t i){return parameters[i]->load();});const int preparedQuality=requestedExciterQuality.load();engine.prepare(sr,parameters[6]->load()>.5f,static_cast<int>(parameters[138]->load()),preparedQuality,true);activeExciterQuality.store(preparedQuality);qualityChanging.store(false);qualityEpoch.fetch_add(1);displayRate.store(std::isfinite(sr)&&sr>=8000&&sr<=384000?sr:48000);limiterMeter.prepare(displayRate.load());inputMeter.prepare(displayRate.load());outputMeter.prepare(displayRate.load());inputLoudness.prepare(displayRate.load());outputLoudness.prepare(displayRate.load());brain.prepare(displayRate.load());audition.prepare(displayRate.load());auditionMode.store(0);auditionReady.store(false);updateModules();setLatencySamples(engine.latency());for(auto& channel:hostDryDelay)channel.assign(static_cast<size_t>(engine.latency()+1),0);hostDryPosition=0;hostBypassMix=0;hostBypassTarget=false;hostBypassStep=static_cast<float>(1/(std::isfinite(sr)&&sr>=8000&&sr<=384000?sr*.02:960.));}
- void releaseResources()override{}void reset()override{audition.reset();auditionMode.store(0);auditionReady.store(false);brain.cancelRT();engine.reset();qualityChanging.store(false);qualityEpoch.fetch_add(1);updateModules();inputMeter.reset();outputMeter.reset();inputLoudness.reset();outputLoudness.reset();limiterMeter.prepare(displayRate.load());for(auto& channel:hostDryDelay)std::fill(channel.begin(),channel.end(),0);hostDryPosition=0;hostBypassMix=hostBypassTarget?1.f:0.f;}
+ void prepareToPlay(double sr,int)override{audioPrepared.store(false);masterlab::configureGraph(engine,[&](size_t i){return parameters[i]->load();});const int preparedQuality=requestedExciterQuality.load();engine.prepare(sr,parameters[6]->load()>.5f,static_cast<int>(parameters[138]->load()),preparedQuality,true);activeExciterQuality.store(preparedQuality);qualityChanging.store(false);qualityEpoch.fetch_add(1);displayRate.store(std::isfinite(sr)&&sr>=8000&&sr<=384000?sr:48000);limiterMeter.prepare(displayRate.load());inputMeter.prepare(displayRate.load());outputMeter.prepare(displayRate.load());inputLoudness.prepare(displayRate.load());outputLoudness.prepare(displayRate.load());brain.prepare(displayRate.load());audition.prepare(displayRate.load());auditionMode.store(0);auditionReady.store(false);updateModules();setLatencySamples(engine.latency());for(auto& channel:hostDryDelay)channel.assign(static_cast<size_t>(engine.latency()+1),0);hostDryPosition=0;hostBypassMix=0;hostBypassTarget=false;hostBypassStep=static_cast<float>(1/(std::isfinite(sr)&&sr>=8000&&sr<=384000?sr*.02:960.));audioPrepared.store(true);}
+ void releaseResources()override{audioPrepared.store(false);brain.cancelRT();qualityEpoch.fetch_add(1);qualityChanging.store(false);auditionMode.store(0);auditionReady.store(false);}
+ void reset()override{audition.reset();auditionMode.store(0);auditionReady.store(false);brain.cancelRT();engine.reset();qualityChanging.store(false);qualityEpoch.fetch_add(1);updateModules();inputMeter.reset();outputMeter.reset();inputLoudness.reset();outputLoudness.reset();limiterMeter.prepare(displayRate.load());for(auto& channel:hostDryDelay)std::fill(channel.begin(),channel.end(),0);hostDryPosition=0;hostBypassMix=hostBypassTarget?1.f:0.f;}
  void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer&)override{renderAudio(b,false);}
  void processBlockBypassed(juce::AudioBuffer<float>& b,juce::MidiBuffer&)override{renderAudio(b,true);}
  void renderAudio(juce::AudioBuffer<float>& b,bool hostBypassed){
- juce::ScopedNoDenormals noDenormals;if(b.getNumChannels()<2)return;
+ juce::ScopedNoDenormals noDenormals;if(!audioPrepared.load()||b.getNumChannels()<2){b.clear();return;}if(b.getNumSamples()==0)return;
  if(resetMeterRequest.exchange(false)){inputMeter.reset();outputMeter.reset();inputLoudness.reset();outputLoudness.reset();}
  auto value=[&](size_t index){return parameters[index]->load();};
  masterlab::configureGraph(engine,value);
@@ -152,7 +153,7 @@ public:
    // The reported envelope includes module and host bypass and route crossfades.
    if(limiterMeter.push(limiterGainTrace[i],b.getSample(0,offset+i),b.getSample(1,offset+i),frame)){
     int start,n,start2,n2;limiterFifo.prepareToWrite(1,start,n,start2,n2);
-    if(n+n2)limiterFrames[n?start:start2]=frame;
+    if(n+n2)limiterFrames[static_cast<size_t>(n?start:start2)]=frame;
     limiterFifo.finishedWrite(n+n2);
    }
   }
@@ -160,11 +161,11 @@ public:
  }
  int responseStart,responseCount,responseStart2,responseCount2;
  responseFifo.prepareToWrite(1,responseStart,responseCount,responseStart2,responseCount2);
- if(responseCount+responseCount2){int index=responseCount?responseStart:responseStart2;engine.copyEqCoefficients(responses[index].bands);engine.copyBandBlends(responses[index].blends);responses[index].stereo=engine.stereoRead();responses[index].dynamics=engine.dynamicsRead();responses[index].parallel=engine.parallelRead();responses[index].exciter=engine.harmonicExciterRead();responses[index].analog=engine.analogColorRead();responses[index].bass=engine.bassArchitectRead();responses[index].transient=engine.transientSculptorRead();responses[index].truePeak=engine.finalTruePeakRead();responses[index].dynamicGain=engine.dynamicRead();responses[index].dynamicBlends=engine.dynamicBlends();engine.dynamicCoefficients(responses[index].dynamicBands);responses[index].stabilizerGain=engine.stabilizerRead();engine.stabilizerCoefficients(responses[index].stabilizerBands);responses[index].stabilizerMix=engine.stabilizerBlend();responses[index].rate=displayRate.load();responses[index].eqMix=engine.eqBlend();responses[index].inputReading=inputMeter.read();responses[index].outputReading=outputMeter.read();responses[index].inputLufs=inputLoudness.read();responses[index].outputLufs=outputLoudness.read();}
+ if(responseCount+responseCount2){const auto index=static_cast<size_t>(responseCount?responseStart:responseStart2);engine.copyEqCoefficients(responses[index].bands);engine.copyBandBlends(responses[index].blends);responses[index].stereo=engine.stereoRead();responses[index].dynamics=engine.dynamicsRead();responses[index].parallel=engine.parallelRead();responses[index].exciter=engine.harmonicExciterRead();responses[index].analog=engine.analogColorRead();responses[index].bass=engine.bassArchitectRead();responses[index].transient=engine.transientSculptorRead();responses[index].truePeak=engine.finalTruePeakRead();responses[index].dynamicGain=engine.dynamicRead();responses[index].dynamicBlends=engine.dynamicBlends();engine.dynamicCoefficients(responses[index].dynamicBands);responses[index].stabilizerGain=engine.stabilizerRead();engine.stabilizerCoefficients(responses[index].stabilizerBands);responses[index].stabilizerMix=engine.stabilizerBlend();responses[index].rate=displayRate.load();responses[index].eqMix=engine.eqBlend();responses[index].inputReading=inputMeter.read();responses[index].outputReading=outputMeter.read();responses[index].inputLufs=inputLoudness.read();responses[index].outputLufs=outputLoudness.read();}
  responseFifo.finishedWrite(responseCount+responseCount2);
  const auto reading=outputMeter.read();peak.store(reading.peak);rms.store(reading.rms);correlation.store(reading.correlation);
  int s1,n1,s2,n2;fifo.prepareToWrite(b.getNumSamples(),s1,n1,s2,n2);
- for(int j=0;j<n1;++j){traceL[s1+j]=b.getSample(0,j);traceR[s1+j]=b.getSample(1,j);}for(int j=0;j<n2;++j){traceL[s2+j]=b.getSample(0,n1+j);traceR[s2+j]=b.getSample(1,n1+j);}fifo.finishedWrite(n1+n2);
+ for(int j=0;j<n1;++j){traceL[static_cast<size_t>(s1+j)]=b.getSample(0,j);traceR[static_cast<size_t>(s1+j)]=b.getSample(1,j);}for(int j=0;j<n2;++j){traceL[static_cast<size_t>(s2+j)]=b.getSample(0,n1+j);traceR[static_cast<size_t>(s2+j)]=b.getSample(1,n1+j);}fifo.finishedWrite(n1+n2);
  }
  void getStateInformation(juce::MemoryBlock& dest)override{auto snapshot=state.copyState();snapshot.setProperty("exciterQuality",requestedExciterQuality.load(),nullptr);auto xml=snapshot.createXml();copyXmlToBinary(*xml,dest);}
  juce::ValueTree parseState(const void* data,int size){
@@ -203,7 +204,7 @@ public:
   }finishUiTransaction();
  }
  void startBrainUI(masterlab::BrainConfig config){
-  if(qualityChanging.load()||requestedExciterQuality.load()!=activeExciterQuality.load())return;
+  if(!audioPrepared.load()||qualityChanging.load()||requestedExciterQuality.load()!=activeExciterQuality.load())return;
   brainBaselineEpoch=qualityEpoch.load();brainBaselineQuality=activeExciterQuality.load();config.exciterQuality=brainBaselineQuality;
   brainBaseline.clear();for(auto* parameter:parameters)brainBaseline.push_back(parameter->load());
   config.hasBaseline=true;for(size_t i=0;i<parameters.size();++i)config.baseline[i]=parameters[i]->load();
@@ -211,7 +212,7 @@ public:
   for(size_t i=0;i<16;++i){size_t offset=i==0?0:7+(i-1)*3;config.existingEq[i]={parameters[offset]->load(),parameters[offset+1]->load(),parameters[offset+2]->load(),static_cast<int>(parameters[54+i*2]->load()),parameters[55+i*2]->load()>.5f};}
   brain.startUI(config);
  }
- bool brainStaleUI()const {if(qualityChanging.load()||brainBaselineEpoch!=qualityEpoch.load()||requestedExciterQuality.load()!=activeExciterQuality.load()||brainBaselineQuality!=activeExciterQuality.load()||brainBaseline.size()!=parameters.size())return true;for(size_t i=0;i<parameters.size();++i)if(parameters[i]->load()!=brainBaseline[i])return true;return false;}
+ bool brainStaleUI()const {if(!audioPrepared.load()||qualityChanging.load()||brainBaselineEpoch!=qualityEpoch.load()||requestedExciterQuality.load()!=activeExciterQuality.load()||brainBaselineQuality!=activeExciterQuality.load()||brainBaseline.size()!=parameters.size())return true;for(size_t i=0;i<parameters.size();++i)if(parameters[i]->load()!=brainBaseline[i])return true;return false;}
  bool applyBrainUI(){
   auto result=brain.readUI();if(result.phase!=masterlab::BrainPhase::Ready||!result.proposal.valid||!result.proposal.previewVerified||brainStaleUI())return false;
   for(const auto& [id,value]:result.proposal.changes){auto* parameter=state.getParameter(id);if(!parameter||!std::isfinite(value)||value<parameter->getNormalisableRange().start||value>parameter->getNormalisableRange().end)return false;}

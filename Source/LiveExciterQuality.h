@@ -43,7 +43,7 @@ public:
    std::copy_n(l+offset,n,scratchL_.data());std::copy_n(r+offset,n,scratchR_.data());
    active().process(l+offset,r+offset,n);standby().process(scratchL_.data(),scratchR_.data(),n);
    if(warmLeft_)warmLeft_-=n;
-   else{for(int i=0;i<n;++i){const float t=static_cast<float>(++fadeDone_)/fadeSamples_;l[offset+i]+=t*(scratchL_[i]-l[offset+i]);r[offset+i]+=t*(scratchR_[i]-r[offset+i]);}
+   else{for(int i=0;i<n;++i){const float t=static_cast<float>(++fadeDone_)/static_cast<float>(fadeSamples_);l[offset+i]+=t*(scratchL_[static_cast<size_t>(i)]-l[offset+i]);r[offset+i]+=t*(scratchR_[static_cast<size_t>(i)]-r[offset+i]);}
     if(fadeDone_==fadeSamples_){alternateActive_=!alternateActive_;changing_=false;}}
    offset+=n;
   }
