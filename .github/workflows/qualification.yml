@@ -51,7 +51,7 @@ jobs:
           if ($actual -ne '29396c22c93392d6738e021b83196283d6e4d850') { throw "JUCE pin mismatch: $actual" }
       - run: cmake -S . -B build-native -DMASTERLAB_PLUGIN=ON -DBUILD_TESTING=ON -DJUCE_PATH="${{ github.workspace }}/deps/JUCE" -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build-native --config Release --target SkellyMaster2_VST3 Master2PluginTests --parallel 2
-      - run: ctest --test-dir build-native -C Release -R "^Master2(Plugin|Sustained)Tests$" --verbose --output-on-failure
+      - run: ctest --test-dir build-native -C Release -R "^Master2(Plugin|Sustained.*)Tests$" --verbose --output-on-failure
       - name: Verify VST3 packaging
         shell: pwsh
         run: |

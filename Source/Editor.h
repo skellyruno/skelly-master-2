@@ -154,7 +154,7 @@ class Editor final : public juce::AudioProcessorEditor,
         showingAnalog = false; analogPanel.setVisible(false);
         showingExciter = false; exciterPanel.setVisible(false);
         moduleView = -1;
-        for (auto& panel : modulePanels) if (panel) panel->setVisible(false);
+        for (auto& modulePanel : modulePanels) if (modulePanel) modulePanel->setVisible(false);
         dynamicView.setToggleState(false, juce::dontSendNotification);
         dynamicsView.setToggleState(false, juce::dontSendNotification);
         stereoView.setToggleState(false, juce::dontSendNotification);
@@ -494,13 +494,13 @@ class Editor final : public juce::AudioProcessorEditor,
             g.setColour(accent); g.strokePath(estimated, juce::PathStrokeType(2.0f));
         } else if(refProfile) {
             constexpr std::array<const char*,5> names{"SUB","BASS","MID","PRES","AIR"};
-            const float left=graphRect.getX()+30.f,right=graphRect.getRight()-16.f,top=graphRect.getY()+28.f,bottom=graphRect.getBottom()-28.f;
+            const float left=graphRect.getX()+30.f,right=graphRect.getRight()-16.f,plotTop=graphRect.getY()+28.f,bottom=graphRect.getBottom()-28.f;
             const float cell=(right-left)/5.f;
             g.setFont(theme.font(10.5f));
-            for(int pct:{0,25,50,75,100}){float y=bottom-(bottom-top)*pct/100.f;g.setColour(muted.withAlpha(.16f));g.drawLine(left,y,right,y);g.setColour(muted);g.drawText(juce::String(pct),static_cast<int>(left)-27,static_cast<int>(y)-7,23,14,juce::Justification::right);}
-            for(size_t i=0;i<5;++i){const float fraction=static_cast<float>(std::clamp(brainSnapshot.reference.shares[i],0.,1.));const float x=left+cell*i+cell*.23f;const float height=(bottom-top)*fraction;
+            for(int pct:{0,25,50,75,100}){float y=bottom-(bottom-plotTop)*pct/100.f;g.setColour(muted.withAlpha(.16f));g.drawLine(left,y,right,y);g.setColour(muted);g.drawText(juce::String(pct),static_cast<int>(left)-27,static_cast<int>(y)-7,23,14,juce::Justification::right);}
+            for(size_t i=0;i<5;++i){const float fraction=static_cast<float>(std::clamp(brainSnapshot.reference.shares[i],0.,1.));const float x=left+cell*i+cell*.23f;const float height=(bottom-plotTop)*fraction;
                 g.setColour(accent.withAlpha(.62f));g.fillRoundedRectangle(x,bottom-height,cell*.54f,height,2.f);g.setColour(accent);g.drawHorizontalLine(static_cast<int>(bottom-height),x,x+cell*.54f);
-                g.setColour(StudioTheme::creamText);g.drawFittedText(juce::String(fraction*100,1)+"%",juce::Rectangle<int>(static_cast<int>(left+cell*i),static_cast<int>(std::max(top,bottom-height-20.f)),static_cast<int>(cell),18),juce::Justification::centred,1);
+                g.setColour(StudioTheme::creamText);g.drawFittedText(juce::String(fraction*100,1)+"%",juce::Rectangle<int>(static_cast<int>(left+cell*i),static_cast<int>(std::max(plotTop,bottom-height-20.f)),static_cast<int>(cell),18),juce::Justification::centred,1);
                 g.setColour(muted);g.drawFittedText(names[i],juce::Rectangle<int>(static_cast<int>(left+cell*i),static_cast<int>(bottom+5),static_cast<int>(cell),16),juce::Justification::centred,1);
             }
         } else {
@@ -1500,9 +1500,9 @@ public:
         presetDialogOpen=true;
         presetChooser = std::make_unique<juce::FileChooser>(save ? "Save Skelly Master 2 preset" : "Load Skelly Master 2 preset", initial, "*.jmlx");
         auto safe = juce::Component::SafePointer<Editor>(this);
-        int flags = save ? (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting)
+        int chooserFlags = save ? (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting)
                          : (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles);
-        presetChooser->launchAsync(flags, [safe, save](const juce::FileChooser& chooser) {
+        presetChooser->launchAsync(chooserFlags, [safe, save](const juce::FileChooser& chooser) {
             if (!safe) return;
             safe->presetDialogOpen=false;
             auto file = chooser.getResult();
@@ -1609,9 +1609,9 @@ public:
             auto* label  = std::array<juce::Label*, 4>{&frequencyLabel, &gainLabel, &qualityLabel, &ceilingLabel}[i];
             auto* slider = std::array<juce::Slider*, 4>{&frequency, &gain, &quality, &ceiling}[i];
             const int x = d.getX() + i * cell + 8;
-            const int cw = cell - 16;
-            label->setBounds(x, labelY, cw, 18);
-            slider->setBounds(x, knobY, cw, knobH);
+            const int knobCellWidth = cell - 16;
+            label->setBounds(x, labelY, knobCellWidth, 18);
+            slider->setBounds(x, knobY, knobCellWidth, knobH);
             slider->setTextBoxStyle(juce::Slider::TextBoxBelow, false, boxW, 27);
         }
         driveLabel.setBounds(d.getX() + 8, labelY, cell - 16, 18);

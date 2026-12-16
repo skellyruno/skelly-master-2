@@ -29,7 +29,7 @@ class MasterBrain final : private juce::Thread {
   }
   void spectrum(){
    for(int i=0;i<size;++i){const float window=.5f-.5f*std::cos(juce::MathConstants<float>::twoPi*i/(size-1));const int index=(head+size+i)%size;left[i]=samples[0][index]*window;right[i]=samples[1][index]*window;}
-   std::fill(left.begin()+size,left.begin()+size*2,0);std::fill(right.begin()+size,right.begin()+size*2,0);
+   std::fill(left.begin()+size,left.begin()+size*2,0.f);std::fill(right.begin()+size,right.begin()+size*2,0.f);
    fft->performFrequencyOnlyForwardTransform(left.data());fft->performFrequencyOnlyForwardTransform(right.data());detail.spectrum(left.data(),right.data(),size);
    constexpr std::array<double,6> edges{20,80,250,2000,6000,20000};const double binWidth=features.rate/size;
    for(int i=1;i<size/2;++i){double low=(i-.5)*binWidth,high=(i+.5)*binWidth,power=static_cast<double>(left[i])*left[i]+static_cast<double>(right[i])*right[i];

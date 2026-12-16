@@ -56,8 +56,8 @@ class Engine {
  float ceiling=.89125094f;
  bool eqOn=true,limOn=true;
 public:
- void prepare(double rate) {sr=std::isfinite(rate)&&rate>=8000&&rate<=384000?rate:48000;rate=sr; for(auto& d:delay)d.assign(static_cast<size_t>(std::ceil(rate*.005))+1,0);maxima.resize(delay[0].size()+1);stamps.resize(maxima.size());reset();}
- void reset() noexcept {targetsValid=false;position=0;queueHead=queueTail=clock=0;gain=1;drive=driveTarget;releaseCoefficient=static_cast<float>(std::exp(-1/(sr*releaseSeconds)));eqMix=eqOn?1.f:0.f;limMix=limOn?1.f:0.f;for(size_t k=0;k<bandMix.size();++k)bandMix[k]=bands[k].enabled?1.f:0.f;for(auto& channel:eq)for(auto& b:channel)b=Biquad{};for(auto& d:delay)std::fill(d.begin(),d.end(),0);}
+ void prepare(double rate) {sr=std::isfinite(rate)&&rate>=8000&&rate<=384000?rate:48000;rate=sr; for(auto& d:delay)d.assign(static_cast<size_t>(std::ceil(rate*.005))+1,0.f);maxima.resize(delay[0].size()+1);stamps.resize(maxima.size());reset();}
+ void reset() noexcept {targetsValid=false;position=0;queueHead=queueTail=clock=0;gain=1;drive=driveTarget;releaseCoefficient=static_cast<float>(std::exp(-1/(sr*releaseSeconds)));eqMix=eqOn?1.f:0.f;limMix=limOn?1.f:0.f;for(size_t k=0;k<bandMix.size();++k)bandMix[k]=bands[k].enabled?1.f:0.f;for(auto& channel:eq)for(auto& b:channel)b=Biquad{};for(auto& d:delay)std::fill(d.begin(),d.end(),0.f);}
  float eqBlend() const noexcept {return eqMix;}
  void copyEqCoefficients(std::array<Biquad,16>& destination) const noexcept {destination=eq[0];}
  void copyBandBlends(std::array<float,16>& destination) const noexcept {destination=bandMix;}
@@ -90,13 +90,13 @@ public:
    drive+=smooth*(driveTarget-drive);releaseCoefficient+=smooth*(release-releaseCoefficient);
    const float peak=std::max(std::abs(x[0]),std::abs(x[1]))*drive;
    const size_t capacity=maxima.size(), window=delay[0].size()-1;
-   while(queueHead!=queueTail && clock-stamps[queueHead]>window)queueHead=(queueHead+1)%capacity;
-   while(queueHead!=queueTail){size_t back=(queueTail+capacity-1)%capacity;if(maxima[back]>peak)break;queueTail=back;}
-   maxima[queueTail]=peak;stamps[queueTail]=clock++;queueTail=(queueTail+1)%capacity;
+   while(queueHead!=queueTail && clock-stamps[queueHead]>window)queueHead=queueHead+1==capacity?0:queueHead+1;
+   while(queueHead!=queueTail){size_t back=queueTail?queueTail-1:capacity-1;if(maxima[back]>peak)break;queueTail=back;}
+   maxima[queueTail]=peak;stamps[queueTail]=clock++;queueTail=queueTail+1==capacity?0:queueTail+1;
    const float futurePeak=maxima[queueHead];
    const float target=futurePeak>ceiling?ceiling/futurePeak:1.f;
    gain=target<gain?target:releaseCoefficient*gain+(1-releaseCoefficient)*target;
-   const size_t read=(position+1)%delay[0].size();
+   const size_t read=position==window?0:position+1;
    for(size_t c=0;c<2;++c){delay[c][position]=x[c];const float dry=delay[c][read];const float wet=std::clamp(dry*drive*gain,-ceiling,ceiling);x[c]=dry+limMix*(wet-dry);}
    position=read;
    if(gainTrace)gainTrace[i]=1+limMix*(gain-1);

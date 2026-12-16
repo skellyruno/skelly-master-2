@@ -17,7 +17,7 @@ inline void drawOGRotary(juce::Graphics& g, int x, int y, int width, int height,
     // Reference: nearly black radial-brushed face, a thin warm brass rim
     // and a slim ivory marker. The static metal never rotates with automation.
     const auto metalAccent=juce::Colour(0xffaa946d);
-    const auto brass=juce::Colour(0xff171411);  // black with bronze undertone
+    const auto rotaryBronze=juce::Colour(0xff171411);  // black with bronze undertone
     const auto bright=juce::Colour(0xffb49b72); // narrow brass-lit rim like reference
     const auto pointerIvory=juce::Colour(0xfff0e2b9);
     const auto shadow=juce::Colour(0xff080908);
@@ -55,8 +55,8 @@ inline void drawOGRotary(juce::Graphics& g, int x, int y, int width, int height,
                                      cx-frame*0.82f,cy-frame*0.95f,
                                      juce::Colour(0xff070707),
                                      cx+frame*0.85f,cy+frame*0.95f,false);
-    machinedRim.addColour(0.22,brass.interpolatedWith(juce::Colour(0xff252525),0.58f));
-    machinedRim.addColour(0.57,brass.darker(0.75f));
+    machinedRim.addColour(0.22,rotaryBronze.interpolatedWith(juce::Colour(0xff252525),0.58f));
+    machinedRim.addColour(0.57,rotaryBronze.darker(0.75f));
     g.setGradientFill(machinedRim);
     g.fillEllipse(cx-frame,cy-frame,2*frame,2*frame);
     g.setColour(juce::Colour(0xff0a0a08));
@@ -75,8 +75,8 @@ inline void drawOGRotary(juce::Graphics& g, int x, int y, int width, int height,
                                   cx-grip*0.85f,cy-grip*0.8f,
                                   juce::Colour(0xff060606),
                                   cx+grip,cy+grip,false);
-    sidewall.addColour(0.29,brass.darker(0.53f));
-    sidewall.addColour(0.70,brass.darker(0.88f));
+    sidewall.addColour(0.29,rotaryBronze.darker(0.53f));
+    sidewall.addColour(0.70,rotaryBronze.darker(0.88f));
     g.setGradientFill(sidewall);
     g.fillEllipse(cx-grip,cy-grip,2*grip,2*grip);
     g.setColour(bright.withAlpha(0.17f));
