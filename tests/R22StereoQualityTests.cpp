@@ -1,0 +1,8 @@
+#include "StereoQualityResearch.h"
+#include <iostream>
+#include <cstdlib>
+using namespace masterlab;
+using namespace masterlab::research;
+static void check(bool p,const char* s){if(!p){std::cerr<<s<<'\n';std::exit(1);}}
+static double tone(int q,bool analog){PreparedAnalogResearch a;PreparedClipResearch c;AnalogColorSettings s;s.enabled=true;s.driveDb=18;s.mode=AnalogColorMode::Tube;s.autoGain=false;a.settings(s);check(a.prepare(48000,q)&&c.prepare(q),"prepare");c.settings(.5f,4.f,.1f);double re=0,im=0;constexpr double pi=3.14159265358979323846;for(int i=0;i<16384;++i){const float x=.6f*std::sin(2*pi*10000*i/48000);auto y=analog?a.tick({x,0}):c.tick({x,0});check(std::isfinite(y[0])&&y[1]==0,"stereo leakage or nonfinite");if(i>=4096){re+=y[0]*std::cos(2*pi*18000*i/48000);im+=y[0]*std::sin(2*pi*18000*i/48000);}}return 2*std::hypot(re,im)/12288;}
+int main(){for(int q:{1,2,4,8}){StereoResidualQuality x;check(x.prepare(q),"valid quality");check(!x.prepare(3),"invalid quality");for(int i=0;i<256;++i){auto y=x.tick({i==0?.25f:0.f,i==1?-.125f:0.f},[](StereoFrame v){return v;});check(y[0]==(i==56?.25f:0.f)&&y[1]==(i==57?-.125f:0.f),"dry alignment");}PreparedAnalogResearch a;check(a.prepare(48000,q),"analog prepare");for(int i=0;i<256;++i){auto y=a.tick({i==0?.25f:0.f,0});check(y[0]==(i==56?.25f:0.f)&&y[1]==0,"analog bypass");}a.reset();check(a.tick({0,0})==StereoFrame{},"reset");}PreparedAnalogResearch a;check(!a.prepare(192000,8),"unsupported internal rate");for(bool analog:{false,true}){double base=tone(1,analog);for(int q:{2,4,8}){double next=tone(q,analog);double db=20*std::log10(base/std::max(next,1e-12));std::cout<<(analog?"analog":"clipper")<<" "<<q<<"x alias suppression "<<db<<" dB\n";check(db>20,"insufficient alias improvement");}}}
